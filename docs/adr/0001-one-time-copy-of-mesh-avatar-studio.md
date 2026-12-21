@@ -1,0 +1,3 @@
+# One-time copy of mesh-avatar-studio, not a tracking fork
+
+Puff Editor starts from a one-time copy of mesh-avatar-studio (MIT) and changes it freely, without an `upstream` remote or merges. We considered a git fork that keeps pulling upstream engine and AI-rigging improvements, with Puff code isolated in new folders to limit conflicts. We rejected it so the engine and editor can be reshaped (multiple avatars, deterministic stepping, offline rendering) without worrying about merge conflicts. Cost: upstream improvements must be ported by hand if wanted. The MIT notice and a README credit are kept.
