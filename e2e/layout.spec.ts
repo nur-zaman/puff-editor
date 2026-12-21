@@ -65,7 +65,7 @@ test('Avatars are moved, scaled and flipped in the preview, one undo step each; 
   await dragBy(page, handle, 0, -h / 4);
   await expect.poll(async () => Number(await field(page, 'Scale').inputValue())).toBeLessThan(0.8);
   await expect.poll(async () => Number(await field(page, 'Scale').inputValue())).toBeGreaterThan(0.7);
-  await host.getByRole('button', { name: 'Flip host' }).click();
+  await host.getByRole('button', { name: 'Flip Nur' }).click();
   await expect(page.getByTestId('layout-fields').getByRole('checkbox', { name: 'Flip' })).toBeChecked();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByTestId('layout-fields').getByRole('checkbox', { name: 'Flip' })).not.toBeChecked();
