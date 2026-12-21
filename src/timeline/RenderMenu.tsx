@@ -3,13 +3,10 @@
 // this Episode's jobs.
 import { useEffect, useRef, useState } from 'react';
 import type { Episode } from '../episode/types';
-import type { RenderJob } from '../server/render/jobs';
+import { RENDER_RUNNER_LOCK, type RenderJob } from '../server/render/jobs';
 import { useDismiss } from './dismiss';
 
 type JobSummary = Omit<RenderJob, 'snapshot'> & { output?: string };
-
-/** The lock a /render tab holds while it runs the queue (src/render/page.ts). */
-export const RENDER_RUNNER_LOCK = 'puff-render-runner';
 
 /**
  * Opens the /render tab unless one already runs the queue (reopening it would reload it and

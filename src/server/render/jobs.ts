@@ -7,6 +7,8 @@ import type { Episode } from '../../episode/types';
  */
 export const SEGMENT_FRAMES = 300;
 export type RenderKind = 'mp4' | 'alpha';
+/** The Web Lock a /render tab holds while it runs the queue: one runner at a time, and the editor won't reopen it. */
+export const RENDER_RUNNER_LOCK = 'puff-render-runner';
 export type JobState = 'queued' | 'running' | 'cancelled' | 'failed';
 export type Phase = 'prepare' | 'audio' | 'video' | 'finalize';
 
