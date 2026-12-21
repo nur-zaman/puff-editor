@@ -504,7 +504,9 @@ From `[in, out)`, the Short gets a **new Episode folder** at 1080×1920, with ev
   - Each Avatar's **seed is copied**, and `behaviorOffsetFrames = in`, so blinks and idle motions land where they did in the source.
   - Springs and physics start at rest, and that small divergence is accepted.
   - Listening directions are recomputed from the Short's own Layout.
-- **Default Layout:** auto side-by-side. Avatars are spaced evenly across the width, bottom-aligned and scaled to fit, each keeping its flip. The owner then adjusts them or applies a Layout preset.
+- **Default Layout:** stacked, chosen in the Make short form (#78). The frame's height splits into one row per Avatar, top to bottom in their left-to-right order. Each Avatar is centred, stands on its row's bottom edge and is scaled to fill the row's height or 90% of the width, whichever is smaller, never past the art's own pixels, each keeping its flip. One Avatar fills the frame.
+  - The form also offers **side by side**: Avatars spaced evenly across the width, bottom-aligned and scaled to fit (never enlarged past the parent scale). In 9:16 this leaves them small.
+  - The Layout is stored rounded (whole pixels, scale to 3 decimals). The owner then adjusts it or applies a Layout preset.
 - **Boxed overlays** keep their aspect ratio, are scaled to fit the 9:16 width with margins, and are centred horizontally at the same relative height. Cutaways need no box.
 
 ---

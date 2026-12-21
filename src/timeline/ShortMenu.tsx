@@ -2,6 +2,7 @@
 // to cut [In, Out) of the current document into a new 1080×1920 Episode.
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from '../app/router';
+import type { ShortFraming } from '../episode/short';
 import type { Episode } from '../episode/types';
 import { freeId, slugify } from '../home/format';
 import { useDismiss } from './dismiss';
@@ -10,6 +11,7 @@ import { timecode } from './view';
 export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; episode: Episode; marks: { in: number | null; out: number | null } }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
+  const [framing, setFraming] = useState<ShortFraming>('stacked');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<{ id: string; warnings: string[] } | null>(null);
@@ -32,7 +34,7 @@ export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; ep
     if (!id) { setError('Give the Short a name.'); return; }
     setBusy(true); setError(null);
     try {
-      const r = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}/short`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...range, episode }) });
+      const r = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}/short`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...range, framing, episode }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setError(d.error ?? `${r.status}`); return; }
       setMade(d); setOpen(false);
@@ -46,6 +48,10 @@ export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; ep
       <p className="muted small">A new 1080×1920 Episode from {timecode(range.inFrame)} to {timecode(range.outFrame)}.</p>
       <label>Name <input value={name} onChange={e => { edited.current = true; setName(e.target.value); }} autoFocus aria-label="Short name" /></label>
       {name && slugify(name) !== name && <span className="muted small">Saved as {slugify(name) || '—'}</span>}
+      {episode.avatars.length > 1 && <label>Framing <select value={framing} onChange={e => setFraming(e.target.value as ShortFraming)} aria-label="Framing">
+        <option value="stacked">Stacked, one Avatar above the other</option>
+        <option value="side-by-side">Side by side</option>
+      </select></label>}
       {error && <span className="render-error" role="alert">{error}</span>}
       <span className="row"><button type="submit" className="primary" disabled={busy}>{busy ? 'Making…' : 'Make short'}</button><button type="button" onClick={() => setOpen(false)}>Cancel</button></span>
     </form>}

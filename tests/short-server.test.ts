@@ -92,8 +92,10 @@ test('a Short of frames [45, 75): trimmed 24-bit WAV, sliced cues under its hash
   // the parent's computed floor, so the gate matches frame for frame
   expect(short.avatars[0].speaker).toEqual({ media: 'voice', volumeDb: 1.5, noiseFloorDb: noiseFloor(levels) });
   expect(short.avatars[0].seed).toBe(4);
-  // fitted to the 1080 px width (art 800 px wide at align scale) and bottom-aligned, never enlarged
-  expect(short.avatars[0].layout).toEqual({ x: 540, y: 1920 - 100 * 0.8 * 1, scale: 1, flip: false });
+  // stacked (one Avatar fills the frame): art 800 px wide at align scale grows to 90% of the 1080 px
+  // width, bottom-aligned, stored rounded
+  const scale = Math.round(1080 * 0.9 / 800 * 1000) / 1000;
+  expect(short.avatars[0].layout).toEqual({ x: 540, y: Math.round(1920 - 100 * 0.8 * (1080 * 0.9 / 800)), scale, flip: false });
   // only media used in the range was copied
   expect(readdirSync(ep('ep-short', 'media')).sort()).toEqual(['logo.png', 'voice.wav']);
   expect(Object.keys(short.media).sort()).toEqual(['logo', 'voice']);

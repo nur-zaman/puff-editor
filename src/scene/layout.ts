@@ -1,7 +1,7 @@
 // Layout editing (spec §6, §8): where an Avatar's art lands in the frame, the drag gestures of the
 // preview, and Layout presets (the Avatars' placements saved under a name, applied by order).
 import type { AvatarLayout, Box, Episode } from '../episode/types';
-import { sideBySide, type ArtInfo } from '../episode/short';
+import { roundLayout, sideBySide, type ArtInfo } from '../episode/short';
 
 export type { ArtInfo };
 
@@ -102,7 +102,7 @@ export function builtInPresets(episode: Episode, rects: readonly { id: string; r
     const r = rects.find(x => x.id === a.id)?.rect;
     return { layout: a.layout, art: r && r.w > 0 && r.h > 0 && a.layout.scale > 0 ? artFromRect(a.layout, r) : null };
   });
-  const avatars = sideBySide(items, episode.width, episode.height).map(l => ({ ...l, y: Math.round(l.y), scale: Math.round(l.scale * 1000) / 1000 }));
+  const avatars = sideBySide(items, episode.width, episode.height).map(roundLayout);
   return [{ id: SIDE_BY_SIDE_ID, name: 'Side by side', width: episode.width, height: episode.height, avatars }];
 }
 

@@ -21,7 +21,16 @@ export interface ShortCut {
   noiseFloorDb: Record<string, number | undefined>;
   /** The art of each Avatar's initial Pose in the Short (null: unknown, scaled by the width ratio). */
   art?: (avatar: Avatar) => ArtInfo | null;
+  /** How the Avatars are framed in the 9:16 frame (default 'stacked'). */
+  framing?: ShortFraming;
 }
+
+/**
+ * Stacked: one row per Avatar, top to bottom in their left-to-right order, each as large as its row
+ * allows. Side by side: the Avatars share the width, as in the parent (small in a vertical frame).
+ */
+export type ShortFraming = 'stacked' | 'side-by-side';
+export const SHORT_FRAMINGS: readonly ShortFraming[] = ['stacked', 'side-by-side'];
 
 /** The part of [start, end) inside [from, to), or null. */
 const overlap = (start: number, end: number, from: number, to: number) => {
@@ -88,6 +97,31 @@ export function sideBySide(items: { layout: AvatarLayout; art: ArtInfo | null }[
   return out;
 }
 
+/** A Layout as stored: whole pixels and a scale to 3 decimals. */
+export const roundLayout = (l: AvatarLayout): AvatarLayout => ({ ...l, x: Math.round(l.x), y: Math.round(l.y), scale: Math.round(l.scale * 1000) / 1000 });
+
+/**
+ * The Short's stacked framing: the frame's height splits into one row per Avatar, top to bottom in
+ * their left-to-right order. Each Avatar is centred in its row's width and stands on the row's
+ * bottom edge, scaled to fill the row's height or 90% of the width, whichever is smaller, and never
+ * past the art's own pixels (it may grow past the parent scale). One Avatar fills the frame.
+ * @param parentHeight without art info, the scale follows the height ratio of a row to the parent
+ */
+export function stacked(items: { layout: AvatarLayout; art: ArtInfo | null }[], width: number, height: number, parentHeight?: number): AvatarLayout[] {
+  const order = items.map((it, i) => ({ x: it.layout.x, i })).sort((a, b) => a.x - b.x || a.i - b.i).map(o => o.i);
+  const row = height / Math.max(1, items.length);
+  const out: AvatarLayout[] = new Array(items.length);
+  order.forEach((index, position) => {
+    const { layout, art } = items[index];
+    const bottom = row * (position + 1), x = Math.round(width / 2);
+    if (!art) { out[index] = { x, y: bottom, scale: layout.scale * (parentHeight ? row / parentHeight : 1), flip: layout.flip }; return; }
+    const half = Math.max(art.anchor[0], art.width - art.anchor[0]) * art.alignScale, h = art.height * art.alignScale;
+    const scale = Math.min(width * 0.9 / 2 / half, row / h, 1 / art.alignScale);
+    out[index] = { x, y: bottom - (art.height - art.anchor[1]) * art.alignScale * scale, scale, flip: layout.flip };
+  });
+  return out;
+}
+
 /** A boxed Overlay in the Short: same aspect ratio, fitted to the width with 5% margins, centred, at the same relative height. */
 export function refitBox(box: Box, parentWidth: number, parentHeight: number, width: number, height: number): Box {
   const margin = Math.round(width * 0.05);
@@ -119,8 +153,11 @@ export function cutShort(parent: Episode, cut: ShortCut): Episode {
   short.gate = { ...parent.gate };
   // every Avatar is kept, even one silent in the range
   const avatars = parent.avatars.map(a => cutAvatar(a, cut));
-  const layouts = sideBySide(avatars.map(a => ({ layout: a.layout, art: cut.art?.(a) ?? null })), short.width, short.height, parent.width);
-  short.avatars = avatars.map((a, i) => ({ ...a, layout: layouts[i] }));
+  const items = avatars.map(a => ({ layout: a.layout, art: cut.art?.(a) ?? null }));
+  const layouts = (cut.framing ?? 'stacked') === 'stacked'
+    ? stacked(items, short.width, short.height, parent.height)
+    : sideBySide(items, short.width, short.height, parent.width);
+  short.avatars = avatars.map((a, i) => ({ ...a, layout: roundLayout(layouts[i]) }));
   short.background = parent.background.flatMap(c => cutClip(c, from, to, parent.media[c.media]) ?? []);
   short.overlays = parent.overlays.map(lane => lane.flatMap(c => {
     const o = cutClip(c, from, to, parent.media[c.media]);

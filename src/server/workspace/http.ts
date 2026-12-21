@@ -268,7 +268,7 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
       }
       if ((p = route('POST', 'episodes/:/short'))) {
         const b = await body(req);
-        json(201, await makeShort(store, media, p[0], { id: String(b.id ?? ''), inFrame: Number(b.inFrame), outFrame: Number(b.outFrame), episode: b.episode }));
+        json(201, await makeShort(store, media, p[0], { id: String(b.id ?? ''), inFrame: Number(b.inFrame), outFrame: Number(b.outFrame), episode: b.episode, framing: b.framing }));
         return true;
       }
       if ((p = route('POST', 'episodes/:/prepare'))) {
