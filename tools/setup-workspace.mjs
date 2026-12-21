@@ -1,7 +1,7 @@
 // First-run Workspace setup: creates the Workspace folders and copies the example avatar into the Library once.
 // Usage: node tools/setup-workspace.mjs [workspace]   (default: $PUFF_WORKSPACE, else ./workspace beside the app)
 // The example avatar comes from $PUFF_EXAMPLE_AVATAR, else E:\Projects\mesh-studio\projects\my-avatar.
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,14 +20,20 @@ export function setupWorkspace(workspace, example) {
   example = example && resolve(example);
   for (const dir of ['library/characters', 'episodes', '.trash']) mkdirSync(join(workspace, dir), { recursive: true });
   const character = join(workspace, 'library/characters/my-avatar');
-  if (existsSync(character)) return { copied: false, reason: 'already in the Library' };
+  if (existsSync(join(character, 'character.json'))) return { copied: false, reason: 'already in the Library' };
+  if (existsSync(character)) return { copied: false, reason: `${character} exists without character.json; fix or remove it` };
   if (!example || !existsSync(join(example, 'source.png'))) return { copied: false, reason: `example avatar not found at ${example}` };
-  const pose = join(character, 'poses/default');
+  // Copy into a scratch folder and rename it into place, so a failed copy never leaves a
+  // half-made Character that later runs would skip.
+  const scratch = join(workspace, 'library/characters', `.my-avatar-setup-${process.pid}`);
+  rmSync(scratch, { recursive: true, force: true });
+  const pose = join(scratch, 'poses/default');
   mkdirSync(dirname(pose), { recursive: true });
   cpSync(example, pose, { recursive: true, filter: source => !(dirname(source) === example && SKIP.has(basename(source))) });
   const align = defaultAlign(pngSize(join(pose, 'source.png')));
-  writeFileSync(join(character, 'character.json'), JSON.stringify({ name: 'My avatar', poses: [{ id: 'default', name: 'Default', align }] }, null, 2) + '\n');
-  return { copied: true, pose };
+  writeFileSync(join(scratch, 'character.json'), JSON.stringify({ name: 'My avatar', poses: [{ id: 'default', name: 'Default', align }] }, null, 2) + '\n');
+  renameSync(scratch, character);
+  return { copied: true, pose: join(character, 'poses/default') };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

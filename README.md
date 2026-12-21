@@ -18,4 +18,4 @@ Third-party components:
 
 - **mesh-avatar-studio**: MIT. Its `LICENSE` is kept at the repository root for the copied code.
 - **Rhubarb Lip Sync** 1.14.0 by Daniel S. Wolf: MIT. Fetched by `tools/fetch-rhubarb.mjs`; its `LICENSE.md` sits beside the binary in `vendor/rhubarb/`.
-- **Mediabunny**: MPL-2.0, used as an unmodified npm dependency.
+- **Mediabunny**: MPL-2.0, used as an unmodified npm dependency (added with video clip decoding).

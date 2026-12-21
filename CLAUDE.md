@@ -18,7 +18,7 @@ Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/do
 
 The rig editor and the WebGL mesh avatar engine come from mesh-avatar-studio. To rig a Pose from an illustration, follow [docs/agent-guide.md](docs/agent-guide.md) in order, including coordinate calibration, zoomed grids, overlays and pose review. Field meanings are in [docs/rig-fields.md](docs/rig-fields.md).
 
-- In this repo a Pose is rigged in place: wherever the agent guide says `projects/<name>/`, use the Pose folder `workspace/library/characters/<characterId>/poses/<poseId>/` (or the same path under `$PUFF_WORKSPACE`).
+- In this repo a Pose is rigged in place: wherever the agent guide says `projects/<name>/`, use the Pose folder `workspace/library/characters/<characterId>/poses/<poseId>/` (or the same path under `$PUFF_WORKSPACE`). Until the Character page build issue (#32) routes the rig editor through the Workspace server, the rig editor itself still lists only `projects/` and the bundled sample.
 - Keep user images and all derived files in the Workspace. Never commit, upload or copy them outside this machine. Ask the user before sending an image to any external service.
 - `workspace/`, `projects/` and scratch `work/` are git-ignored. Do not stage them or bypass their ignore rules.
 - Keep `samples/` and `reference/` unchanged when preparing another illustration.
