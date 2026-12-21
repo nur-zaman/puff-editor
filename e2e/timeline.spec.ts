@@ -215,3 +215,28 @@ test('building a Pose in another tab clears its switch error without a reload', 
   await expect(page.locator('.pose-switch.error')).toHaveCount(0, { timeout: 10_000 });
   await expect(page.getByTestId('pose-switch')).toHaveText('→ Wip, cut');
 });
+
+test('automatic Motions show faintly on the Motions lanes, read-only, and follow the behaviour settings and Seed (#66)', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  seedEpisode('tl-auto');
+  await page.goto(base + '/episode/tl-auto');
+  await expect(page.getByTestId('motion')).toHaveText(['◆nod', '◆greet', '◆tilt']);
+  // Nur and Sam take turns all through: Nur nods while listening to Sam
+  const nur = page.locator('[data-lane="motions:host"] [data-testid="auto-motion"]');
+  const marks = () => nur.evaluateAll(els => els.map(e => `${e.getAttribute('data-motion')}@${e.getAttribute('data-start')}`));
+  await expect.poll(async () => (await marks()).length).toBeGreaterThan(0);
+  const before = await marks();
+  await expect(nur.first()).toHaveAttribute('title', /^Automatic (listening nod|idle motion): .*not editable/);
+  // not an item: a click selects nothing
+  await nur.first().click();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Nothing selected.');
+  await expect(page.getByTestId('behaviour-hint')).toContainText('only while nobody is talking');
+  // Listening reactions off: Nur's nods go; on again: the same marks come back
+  await page.getByLabel('Listening reactions').uncheck();
+  await expect.poll(async () => (await marks()).filter(m => m.startsWith('nod@'))).toEqual([]);
+  await page.getByLabel('Listening reactions').check();
+  await expect.poll(marks).toEqual(before);
+  // a new seed moves them
+  await page.getByRole('button', { name: 'Reroll' }).click();
+  await expect.poll(async () => (await marks()).join(' ')).not.toBe(before.join(' '));
+});

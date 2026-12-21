@@ -1,7 +1,9 @@
 // The zoomed timeline (spec §8): a ruler, then lanes grouped by item kind with one sub-row per
 // Avatar. Editable lanes are DOM, windowed to the visible frames; voice and lip sync are canvas.
-import { useEffect, useRef, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import type { PlannedMotion } from '../behavior/plan';
 import type { Avatar, Clip, Episode } from '../episode/types';
+import { automaticMotions } from '../scene/inputs';
 import type { ItemRef } from './edit';
 import type { Derived, EpisodeData } from './data';
 import { avatarColor, poseColor } from './draw';
@@ -36,6 +38,8 @@ const onItem = (target: EventTarget) => !!(target as Element).closest?.('[data-i
 
 export function Timeline({ data, episode, derived, view, playhead, marks, collapsed, names, selection, interact, onToggle, onSeek, onWheel }: Props) {
   const rows = laneRows(episode, collapsed, a => names[a.id] ?? a.id);
+  // the behavior plan's automatic Motions, drawn faintly and read-only on the Motions lanes (#66)
+  const autos = useMemo(() => automaticMotions(episode, data.caches, derived), [episode, data.caches, derived]);
   const lanesRef = useRef<HTMLDivElement>(null);
   // wheel needs preventDefault (sideways scroll, Ctrl+wheel zoom), so it is a native listener
   const wheel = useRef(onWheel); wheel.current = onWheel;
@@ -80,7 +84,7 @@ export function Timeline({ data, episode, derived, view, playhead, marks, collap
           onContextMenu={e => { if (onItem(e.target)) return; e.preventDefault(); if (!row.summary) interact.laneMenu(e, row, frameAt(e, view)); }}
           onDragOver={e => { if (interact.editable && !row.summary) e.preventDefault(); }}
           onDrop={e => { e.preventDefault(); if (!row.summary) interact.laneDrop(e, row, frameAt(e, view)); }}>
-          <LaneContent row={row} data={data} episode={episode} derived={derived} view={view} selection={selection} interact={interact} />
+          <LaneContent row={row} data={data} episode={episode} derived={derived} autos={autos} view={view} selection={selection} interact={interact} />
         </div>
       </div>)}
       <div className="playhead" style={{ left: HEADER_WIDTH + playX, display: playX < 0 || playX > view.width ? 'none' : undefined }} data-testid="playhead" />
@@ -127,7 +131,7 @@ function markerHandlers(item: ItemRef, interact: Interact, label: string, at: nu
   };
 }
 
-function LaneContent({ row, data, episode, derived, view, selection, interact }: { row: LaneRow; data: EpisodeData; episode: Episode; derived: Derived; view: View; selection: Selection; interact: Interact }) {
+function LaneContent({ row, data, episode, derived, autos, view, selection, interact }: { row: LaneRow; data: EpisodeData; episode: Episode; derived: Derived; autos: readonly PlannedMotion[][]; view: View; selection: Selection; interact: Interact }) {
   const index = episode.avatars.findIndex(a => a.id === row.avatarId);
   const avatar: Avatar | undefined = episode.avatars[index];
   const color = avatarColor(index < 0 ? 0 : index);
@@ -151,7 +155,14 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
     }
     case 'motions': {
       const shown = avatar!.motions.filter(m => within(view, m.at, m.at)), widths = markerWidths(shown.map(m => m.at), view.pxPerFrame);
-      return <>{shown.map((m, i) =>
+      // automatic Motions: not items (no data-item), so a click, double-click or right-click on
+      // one acts on the lane as on empty space
+      const auto = (autos[index] ?? []).filter(m => within(view, m.start, m.start + m.frames));
+      return <>{auto.map(m => {
+        const kind = m.headOnly ? 'listening nod' : 'idle motion', w = Math.max(2, m.frames * view.pxPerFrame);
+        return <div key={`auto-${m.start}`} className="auto-motion" style={{ left: frameToX(view, m.start), width: w, color }} data-testid="auto-motion"
+          data-motion={m.id} data-start={m.start} title={`Automatic ${kind}: ${m.id} (from the seed and the Avatar's behaviour settings; not editable)`}>{m.id}</div>;
+      })}{shown.map((m, i) =>
       <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color, maxWidth: widths[i] }} data-testid="motion" title={m.motion}
         {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact, m.motion, m.at)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
     }
