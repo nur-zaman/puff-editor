@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { createEpisode } from '../src/episode/create';
 import { validateEpisode } from '../src/episode/validate';
 import type { Avatar, Episode } from '../src/episode/types';
-import { addClip, addExpression, defaultBox, addMotion, addMute, addPoseSwitch, commitNormalize, deleteItem, itemSpan, moveItem, nextPoseAt, resizeItem, snap, snapTargets, splitItem, updateItem } from '../src/timeline/edit';
+import { episodeIds } from '../src/episode/ids';
+import {
+  addClip, addExpression, defaultBox, addMotion, addMute, addPoseSwitch, commitNormalize, copyItem, deleteItem, DUPLICATE_MARKER_FRAMES, duplicateItem, itemSpan,
+  moveItem, nextPoseAt, pasteItem, resizeItem, snap, snapTargets, splitItem, updateItem,
+} from '../src/timeline/edit';
 
 const avatar = (o: Partial<Avatar> = {}): Avatar => ({ id: 'a', characterId: 'c', initialPoseId: 'sit', seed: 1, idleMotions: true, listeningReactions: true,
   speaker: { media: 'm', volumeDb: 0 }, layout: { x: 0, y: 0, scale: 1, flip: false }, motions: [], expressions: [], poseSwitches: [], muteMouth: [], ...o });
@@ -177,5 +181,85 @@ describe('review fixes (#52)', () => {
     noMute.avatars[0].muteMouth = [];
     expect(snapTargets(noMute, ref, [])).not.toContain(200);
     expect(snapTargets(noMute, { kind: 'motion', avatarId: 'a', id: 'x' }, [])).toContain(200);
+  });
+});
+
+describe('copy, paste and duplicate (#69)', () => {
+  // Avatars a and b of Character c, and d of another Character
+  const base = (): Episode => {
+    const e = episode({
+      motions: [{ id: 'mo', at: 30, motion: 'nod' }],
+      expressions: [{ id: 'ex', start: 100, end: 160, expr: 'smile', fadeInFrames: 3, fadeOutFrames: 12, intensity: 0.6 }, { id: 'ex2', start: 400, end: 460, expr: 'shy', fadeInFrames: 8, fadeOutFrames: 8, intensity: 1 }],
+      poseSwitches: [{ id: 'ps', at: 200, poseId: 'stand', transition: 'cut', fadeFrames: 0 }],
+      muteMouth: [{ id: 'mm', start: 500, end: 530 }],
+    });
+    e.avatars.push(avatar({ id: 'b' }), avatar({ id: 'd', characterId: 'other' }));
+    e.overlays = [[], [{ id: 'ov', media: 'vid', start: 10, end: 70, sourceIn: 5, loop: false, placement: 'behind', box: { x: 1, y: 2, w: 30, h: 40 } }]];
+    e.background = [{ id: 'bg', media: 'img', start: 0, end: 90, sourceIn: 0, loop: true }];
+    return e;
+  };
+  const ref = (kind: 'motion' | 'expression' | 'pose' | 'mute', id: string) => ({ kind, avatarId: 'a', id });
+  const newIds = (before: Episode, after: Episode) => [...episodeIds(after)].filter(id => !episodeIds(before).has(id));
+
+  it('pastes an Expression with its fades and intensity on another Avatar, under a fresh id', () => {
+    const e = base();
+    const copied = copyItem(e, ref('expression', 'ex'))!;
+    const pasted = pasteItem(e, copied, 300, { avatarId: 'b' });
+    const id = pasted.ref!.id;
+    expect(pasted.episode.avatars[1].expressions).toEqual([{ id, start: 300, end: 360, expr: 'smile', fadeInFrames: 3, fadeOutFrames: 12, intensity: 0.6 }]);
+    expect(newIds(e, pasted.episode)).toEqual([id]);
+    expect(pasted.ref).toEqual({ kind: 'expression', avatarId: 'b', id });
+    expect(validateEpisode(pasted.episode)).toEqual([]);
+    expect(A(pasted.episode).expressions).toEqual(A(e).expressions);
+    // the copy is a snapshot: later edits to the original don't change it
+    const moved = moveItem(pasted.episode, ref('expression', 'ex'), 5);
+    expect(A(pasteItem(moved, copied, 600).episode).expressions.at(-1)).toMatchObject({ start: 600, end: 660, fadeOutFrames: 12 });
+  });
+
+  it('follows the add rules for overlaps', () => {
+    const e = base();
+    const ex = copyItem(e, ref('expression', 'ex'))!;
+    expect(pasteItem(e, ex, 130).error).toMatch(/already/);
+    expect(A(pasteItem(e, ex, 380).episode).expressions[1]).toMatchObject({ start: 380, end: 400 });
+    const mute = copyItem(e, ref('mute', 'mm'))!;
+    const merged = pasteItem(e, mute, 520);
+    expect(A(merged.episode).muteMouth).toEqual([{ id: 'mm', start: 500, end: 550 }]);
+    expect(merged.ref).toEqual({ kind: 'mute', avatarId: 'a', id: 'mm' });
+    const pose = copyItem(e, ref('pose', 'ps'))!;
+    expect(pasteItem(e, pose, 200).error).toMatch(/already/);
+    expect(pasteItem(e, pose, 250, { avatarId: 'b' }).episode.avatars[1].poseSwitches).toMatchObject([{ at: 250, poseId: 'stand', transition: 'cut' }]);
+    expect(pasteItem(e, pose, 250, { avatarId: 'd' }).error).toMatch(/another Character/);
+    const motion = copyItem(e, ref('motion', 'mo'))!;
+    expect(A(pasteItem(e, motion, 30).episode).motions.map(m => [m.at, m.motion])).toEqual([[30, 'nod'], [30, 'nod']]);
+  });
+
+  it('pastes clips with their source, box and placement, on their own lane or the given one', () => {
+    const e = base();
+    const ov = copyItem(e, { kind: 'overlay', lane: 1, id: 'ov' })!;
+    const same = pasteItem(e, ov, 200);
+    expect(same.ref).toMatchObject({ kind: 'overlay', lane: 1 });
+    expect(same.episode.overlays[1][1]).toEqual({ id: same.ref!.id, media: 'vid', start: 200, end: 260, sourceIn: 5, loop: false, placement: 'behind', box: { x: 1, y: 2, w: 30, h: 40 } });
+    expect(same.episode.overlays[1][1].box).not.toBe(e.overlays[1][0].box);
+    expect(pasteItem(e, ov, 200, { lane: 0 }).episode.overlays[0]).toHaveLength(1);
+    const appended = pasteItem({ ...e, overlays: [[]] }, ov, 0);
+    expect(appended.ref).toMatchObject({ lane: 1 });
+    expect(appended.episode.overlays).toHaveLength(2);
+    const bg = copyItem(e, { kind: 'background', id: 'bg' })!;
+    expect(pasteItem(e, bg, 90).episode.background.map(c => [c.start, c.end, c.loop])).toEqual([[0, 90, true], [90, 180, true]]);
+    expect(pasteItem({ ...e, media: { m: e.media.m } }, bg, 90).error).toMatch(/no longer imported/);
+  });
+
+  it('duplicates right after the original: a range at its end, a marker 1 s later', () => {
+    const e = base();
+    const ex = duplicateItem(e, ref('expression', 'ex'));
+    expect(A(ex.episode).expressions.map(x => [x.start, x.end, x.fadeInFrames, x.fadeOutFrames])).toEqual([[100, 160, 3, 12], [160, 220, 3, 12], [400, 460, 8, 8]]);
+    expect(ex.ref).toEqual({ kind: 'expression', avatarId: 'a', id: A(ex.episode).expressions[1].id });
+    expect(A(duplicateItem(e, ref('motion', 'mo')).episode).motions.map(m => m.at)).toEqual([30, 30 + DUPLICATE_MARKER_FRAMES]);
+    expect(A(duplicateItem(e, ref('pose', 'ps')).episode).poseSwitches.map(s => s.at)).toEqual([200, 230]);
+    expect(duplicateItem(e, { kind: 'overlay', lane: 1, id: 'ov' }).episode.overlays[1].map(c => [c.start, c.end])).toEqual([[10, 70], [70, 130]]);
+    // no room after it: refused, as an add would be
+    const tight = { ...e, avatars: [{ ...A(e), expressions: [A(e).expressions[0], { ...A(e).expressions[1], start: 160, end: 200 }] }] };
+    expect(duplicateItem(tight, ref('expression', 'ex')).error).toMatch(/already/);
+    expect(duplicateItem(e, ref('motion', 'gone')).ref).toBeNull();
   });
 });

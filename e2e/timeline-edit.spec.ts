@@ -177,6 +177,81 @@ test('the §8 shortcuts: marks, ranges from I→O, retype, split, delete, transp
   await expect.poll(() => page.evaluate(() => (window as unknown as { ctrlL: string }).ctrlL)).toBe('true');
 });
 
+test('copy, cut, paste and duplicate from the keyboard and the context menu, one undo step each (#69)', async ({ page }) => {
+  await open(page);
+  const num = (name: string) => page.getByTestId('inspector-fields').getByRole('spinbutton', { name, exact: true });
+  // copy Nur's Expression (200–500, 30 f fades), switch the target to Sam, paste at the playhead
+  await items(page, 'expressions:host', 'expression').click();
+  await page.keyboard.press('Control+c');
+  await playheadTo(page, 1400);
+  await page.keyboard.press(']');
+  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('target: Sam');
+  await page.keyboard.press('Control+v');
+  await expect(items(page, 'expressions:guest', 'expression')).toHaveCount(2);
+  await expect(num('Start')).toHaveValue('1400');
+  await expect(num('End')).toHaveValue('1700');
+  await expect(num('Fade in')).toHaveValue('30');
+  await expect(num('Fade out')).toHaveValue('30');
+  // the paste lands on Sam's Expression (1000–1300) when the playhead is inside it: refused like an add
+  await playheadTo(page, 1100);
+  await page.keyboard.press('Control+v');
+  await expect(page.getByTestId('hint')).toHaveText('Another Expression range is already there.');
+  await expect(items(page, 'expressions:guest', 'expression')).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'expressions:guest', 'expression')).toHaveCount(1);
+  // Ctrl+D: right after the original, on its lane
+  await items(page, 'expressions:host', 'expression').click();
+  await page.keyboard.press('Control+d');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(2);
+  await expect(num('Start')).toHaveValue('500');
+  await expect(num('End')).toHaveValue('800');
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(1);
+  // Ctrl+X then Ctrl+V: the Motion moves to the target Avatar (Sam) at the playhead, one step each
+  await items(page, 'motions:host', 'motion').first().click();
+  await page.keyboard.press('Control+x');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(1);
+  await page.keyboard.press('Control+v');
+  await expect(items(page, 'motions:guest', 'motion')).toHaveCount(2);
+  await expect(num('At')).toHaveValue('1100');
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'motions:guest', 'motion')).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(2);
+  // the keys are a text box's own, and a menu's
+  await items(page, 'expressions:host', 'expression').click();
+  await num('Start').focus();
+  await page.keyboard.press('Control+d');
+  await page.keyboard.press('Control+v');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(1);
+  await page.mouse.click(await xOf(page, 300), await yOf(page, 'expressions:host'), { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeVisible();
+  await page.screenshot({ path: 'work/e2e-timeline-item-menu.png' });
+  await page.getByRole('menuitem', { name: 'Copy' }).focus();
+  await page.keyboard.press('Control+d');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  // the context menu: Duplicate an Overlay, Copy Sam's Expression and Paste here on Nur's lane
+  await items(page, 'overlays:0', 'overlay').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+  await expect(items(page, 'overlays:0', 'overlay')).toHaveCount(2);
+  await items(page, 'expressions:guest', 'expression').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Copy' }).click();
+  await page.mouse.click(await xOf(page, 1000), await yOf(page, 'expressions:host'), { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Paste here' }).click();
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(2);
+  await expect(page.getByRole('combobox', { name: 'Expression' })).toHaveValue('surprise');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  const doc = saved();
+  expect(doc.overlays[0].map((c: { start: number; end: number; box: unknown }) => [c.start, c.end, c.box])).toEqual([[100, 400, { x: 40, y: 40, w: 400, h: 200 }], [400, 700, { x: 40, y: 40, w: 400, h: 200 }]]);
+  const pasted = doc.avatars[0].expressions[1];
+  expect(Math.abs(pasted.start - 1000)).toBeLessThanOrEqual(2);
+  expect(pasted).toMatchObject({ expr: 'surprise', end: pasted.start + 300, fadeInFrames: 30, fadeOutFrames: 30 });
+  const ids = [doc.avatars.flatMap((a: { motions: { id: string }[]; expressions: { id: string }[] }) => [...a.motions, ...a.expressions]), doc.overlays.flat()].flat().map((x: { id: string }) => x.id);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
 test('inspector: item properties, Avatar settings with Re-level, and the gate as one undo step', async ({ page }) => {
   await open(page, -26);
   await items(page, 'motions:host', 'motion').first().click();

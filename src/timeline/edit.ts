@@ -2,7 +2,10 @@
 import { resolvePoses } from '../avatar/poses';
 import { episodeLength, fitExpression, normalizeMuteMouth, updateAvatar } from '../episode/edits';
 import { episodeIds, newId } from '../episode/ids';
-import { DEFAULT_CROSSFADE_FRAMES, DEFAULT_EXPRESSION_FADE, FPS, type Avatar, type Box, type Clip, type Episode, type OverlayClip } from '../episode/types';
+import {
+  DEFAULT_CROSSFADE_FRAMES, DEFAULT_EXPRESSION_FADE, FPS, type Avatar, type Box, type Clip, type Episode, type ExpressionRange, type FrameRange, type MotionMarker,
+  type OverlayClip, type PoseSwitch,
+} from '../episode/types';
 
 export type AvatarItemKind = 'motion' | 'expression' | 'pose' | 'mute';
 export type ItemRef = { kind: AvatarItemKind; avatarId: string; id: string } | { kind: 'overlay'; lane: number; id: string } | { kind: 'background'; id: string };
@@ -253,4 +256,88 @@ export function snap(frame: number, targets: readonly number[], pxPerFrame: numb
   let best = Math.round(frame), bestDist = px / pxPerFrame;
   for (const t of targets) { const d = Math.abs(t - frame); if (d <= bestDist) { best = t; bestDist = d; } }
   return best;
+}
+
+// ---- copy, paste, duplicate (#69) ----
+/** A copied item: its own fields and where it came from. */
+export type Copied =
+  | { kind: 'motion'; item: MotionMarker; avatarId: string; characterId: string }
+  | { kind: 'pose'; item: PoseSwitch; avatarId: string; characterId: string }
+  | { kind: 'expression'; item: ExpressionRange; avatarId: string; characterId: string }
+  | { kind: 'mute'; item: FrameRange; avatarId: string; characterId: string }
+  | { kind: 'overlay'; item: OverlayClip; lane: number }
+  | { kind: 'background'; item: Clip };
+
+/** Where a duplicated marker goes: one second after the original, so both stay easy to grab. */
+export const DUPLICATE_MARKER_FRAMES = FPS;
+
+/** A snapshot of an item for the clipboard (null when it no longer exists). */
+export function copyItem(ep: Episode, ref: ItemRef): Copied | null {
+  if (ref.kind === 'overlay') { const item = ep.overlays[ref.lane]?.find(c => c.id === ref.id); return item ? { kind: 'overlay', item: structuredClone(item), lane: ref.lane } : null; }
+  if (ref.kind === 'background') { const item = ep.background.find(c => c.id === ref.id); return item ? { kind: 'background', item: { ...item } } : null; }
+  const a = avatarOf(ep, ref.avatarId);
+  if (!a) return null;
+  const from = { avatarId: a.id, characterId: a.characterId };
+  switch (ref.kind) {
+    case 'motion': { const item = a.motions.find(x => x.id === ref.id); return item ? { kind: 'motion', item: { ...item }, ...from } : null; }
+    case 'pose': { const item = a.poseSwitches.find(x => x.id === ref.id); return item ? { kind: 'pose', item: { ...item }, ...from } : null; }
+    case 'expression': { const item = a.expressions.find(x => x.id === ref.id); return item ? { kind: 'expression', item: { ...item }, ...from } : null; }
+    case 'mute': { const item = a.muteMouth.find(x => x.id === ref.id); return item ? { kind: 'mute', item: { ...item }, ...from } : null; }
+  }
+}
+
+/** The lane a pasted item lands on: its Avatar (per-Avatar items) or its Overlay lane. */
+export interface PasteWhere { avatarId?: string | null; lane?: number }
+
+/**
+ * Places a copy of `copied` starting at frame `at`, under a fresh id, by the same rules as adding:
+ * an Expression may not start inside another (and is clamped to the next one), Mute-mouth merges
+ * with ranges it touches, two Pose switches never share a frame, and clips may overlap. A per-Avatar
+ * item goes on `avatarId`'s lane (a Pose switch only to an Avatar of the same Character); an Overlay
+ * on `lane` (default: its own lane; a new lane when that one is gone). Fades, intensity, transition,
+ * box and source in-point come along.
+ */
+export function pasteItem(ep: Episode, copied: Copied, at: number, where: PasteWhere = {}): Added {
+  at = Math.max(0, Math.round(at));
+  const id = fresh(ep);
+  if (copied.kind === 'overlay' || copied.kind === 'background') {
+    if (!ep.media[copied.item.media]) return { episode: ep, ref: null, error: 'The copied clip\'s media is no longer imported.' };
+    const end = at + (copied.item.end - copied.item.start);
+    if (copied.kind === 'background') return { episode: { ...ep, background: [...ep.background, { ...copied.item, id, start: at, end }].sort((p, q) => p.start - q.start) }, ref: { kind: 'background', id } };
+    const clip: OverlayClip = { ...structuredClone(copied.item), id, start: at, end };
+    const lane = Math.min(where.lane ?? copied.lane, ep.overlays.length);
+    const overlays = lane < ep.overlays.length ? ep.overlays.map((l, i) => i === lane ? [...l, clip] : l) : [...ep.overlays, [clip]];
+    return { episode: { ...ep, overlays }, ref: { kind: 'overlay', lane, id } };
+  }
+  const a = avatarOf(ep, where.avatarId ?? copied.avatarId);
+  if (!a) return { episode: ep, ref: null, error: 'Add an Avatar first.' };
+  const avatarId = a.id;
+  switch (copied.kind) {
+    case 'motion':
+      return { episode: updateAvatar(ep, avatarId, x => ({ ...x, motions: [...x.motions, { ...copied.item, id, at }] })), ref: { kind: 'motion', avatarId, id } };
+    case 'pose': {
+      if (a.characterId !== copied.characterId) return { episode: ep, ref: null, error: 'That Pose switch is for another Character: paste it on an Avatar of the same Character.' };
+      if (a.poseSwitches.some(s => s.at === at)) return { episode: ep, ref: null, error: 'There is already a Pose switch on this frame.' };
+      return { episode: updateAvatar(ep, avatarId, x => ({ ...x, poseSwitches: [...x.poseSwitches, { ...copied.item, id, at }].sort((p, q) => p.at - q.at) })), ref: { kind: 'pose', avatarId, id } };
+    }
+    case 'expression': {
+      const range = fitExpression(a.expressions, { ...copied.item, id, start: at, end: at + (copied.item.end - copied.item.start) });
+      if (!range) return { episode: ep, ref: null, error: 'Another Expression range is already there.' };
+      return { episode: updateAvatar(ep, avatarId, x => ({ ...x, expressions: [...x.expressions, range].sort((p, q) => p.start - q.start) })), ref: { kind: 'expression', avatarId, id } };
+    }
+    case 'mute': {
+      const episode = updateAvatar(ep, avatarId, x => ({ ...x, muteMouth: normalizeMuteMouth([...x.muteMouth, { id, start: at, end: at + (copied.item.end - copied.item.start) }]) }));
+      // merged into a neighbour: select the range that now covers it
+      const merged = avatarOf(episode, avatarId)?.muteMouth.find(r => r.start <= at && r.end > at);
+      return { episode, ref: merged ? { kind: 'mute', avatarId, id: merged.id } : null };
+    }
+  }
+}
+
+/** A copy of an item right after it on the same lane: a range at its end, a marker 1 s later. */
+export function duplicateItem(ep: Episode, ref: ItemRef): Added {
+  const copied = copyItem(ep, ref), span = itemSpan(ep, ref);
+  if (!copied || !span) return { episode: ep, ref: null };
+  const at = isRange(ref.kind) ? span.end : span.start + DUPLICATE_MARKER_FRAMES;
+  return pasteItem(ep, copied, at, ref.kind === 'overlay' ? { lane: ref.lane } : ref.kind === 'background' ? {} : { avatarId: ref.avatarId });
 }
