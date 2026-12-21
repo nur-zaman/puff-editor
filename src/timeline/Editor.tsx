@@ -9,6 +9,7 @@ import type { Episode } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
+import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
 import { LayoutMenu } from './LayoutMenu';
@@ -43,6 +44,7 @@ export function Editor({ data }: { data: EpisodeData }) {
   const [saved, setSaved] = useState<Episode>(history.current.present);
   const [saveState, setSaveState] = useState<{ kind: 'idle' | 'saving' | 'error'; text?: string }>({ kind: 'idle' });
   const [autosavedAt, setAutosavedAt] = useState<string | null>(null);
+  const [autosaveError, setAutosaveError] = useState<string | null>(null);
   const [offerAutosave, setOfferAutosave] = useState(data.autosaveNewer);
   const episode = preview ?? doc;
   const dirty = doc !== saved;
@@ -76,7 +78,7 @@ export function Editor({ data }: { data: EpisodeData }) {
     const snapshot = doc;
     saving.current = true;
     setSaveState({ kind: 'saving' });
-    try { await autosaving.current; await put('', snapshot); setSaved(snapshot); setSaveState({ kind: 'idle' }); setAutosavedAt(null); setOfferAutosave(false); }
+    try { await autosaving.current; await put('', snapshot); setSaved(snapshot); setSaveState({ kind: 'idle' }); setAutosavedAt(null); setAutosaveError(null); setOfferAutosave(false); }
     catch (e) { setSaveState({ kind: 'error', text: e instanceof Error ? e.message : String(e) }); }
     finally { saving.current = false; }
   }, [editable, doc, put]);
@@ -85,7 +87,10 @@ export function Editor({ data }: { data: EpisodeData }) {
     if (!dirty || !editable) return;
     const t = setTimeout(() => {
       if (saving.current) return;
-      autosaving.current = put('/autosave', doc).then(() => setAutosavedAt(new Date().toLocaleTimeString()), () => undefined);
+      // a failure shows in the header until an autosave or a save succeeds (#62)
+      autosaving.current = put('/autosave', doc).then(
+        () => { setAutosavedAt(new Date().toLocaleTimeString()); setAutosaveError(null); },
+        (e: unknown) => setAutosaveError(e instanceof Error ? e.message : String(e)));
     }, AUTOSAVE_MS);
     return () => clearTimeout(t);
   }, [doc, dirty, editable, put]);
@@ -396,7 +401,7 @@ export function Editor({ data }: { data: EpisodeData }) {
 
   const tracks: OverviewTrack[] = useMemo(() => episode.avatars.map((a, i) => ({ color: avatarColor(i), talking: derived.talking[i] ?? new Uint8Array(), ticks: itemTicks(a) })), [episode, derived]);
   const toggle = (g: GroupKind) => setCollapsed(c => { const n = new Set(c); if (n.has(g)) n.delete(g); else n.add(g); return n; });
-  const status = saveState.kind === 'saving' ? 'Saving…' : saveState.kind === 'error' ? `Save failed: ${saveState.text}` : dirty ? (autosavedAt ? `Unsaved changes · autosaved ${autosavedAt}` : 'Unsaved changes') : 'Saved';
+  const status = saveStatus({ save: saveState, dirty, autosavedAt, autosaveError });
 
   return <div className="episode-page">
     <header className="episode-bar">
@@ -406,7 +411,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       <span className="spacer" />
       <LayoutMenu episode={episode} editable={editable} commit={commit} />
       <RenderMenu episodeId={id} episode={doc} marks={marks} editable={editable} token={() => lockRef.current.token()} />
-      <span className={`save-status${saveState.kind === 'error' ? ' error' : ''}`} data-testid="save-status">{status}</span>
+      <span className={`save-status${status.error ? ' error' : ''}`} data-testid="save-status" role={status.error ? 'alert' : undefined} title={status.error ? status.text : undefined}>{status.text}</span>
       <button type="button" onClick={undo} disabled={!editable || !history.current.canUndo} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
       <button type="button" onClick={redo} disabled={!editable || !history.current.canRedo} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">↷</button>
       <button type="button" className="primary" onClick={() => void save()} disabled={!editable || !dirty}>Save</button>
