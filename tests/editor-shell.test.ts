@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { avatarRect, builtInPresets, cornerFactor } from '../src/scene/layout';
 import { createEpisode } from '../src/episode/create';
 import type { Avatar } from '../src/episode/types';
-import { clipboardAction, keyPlace, POPUP } from '../src/timeline/keys';
+import { clipboardAction, controlKeepsKey, keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
 import { markerWidths, timecode } from '../src/timeline/view';
 
@@ -23,11 +23,26 @@ describe('save status', () => {
 });
 
 describe('where a key press lands', () => {
-  const el = (tagName: string, inPopup = false, isContentEditable = false) => ({ tagName, isContentEditable, closest: (sel: string) => sel === POPUP && inPopup ? {} : null });
-  test('text boxes, selects and editable text keep their keys', () => {
-    for (const tag of ['INPUT', 'TEXTAREA', 'SELECT']) expect(keyPlace(el(tag))).toBe('typing');
+  const el = (tagName: string, inPopup = false, isContentEditable = false, type?: string) => ({ tagName, type, isContentEditable, closest: (sel: string) => sel === POPUP && inPopup ? {} : null });
+  const input = (type: string, inPopup = false) => el('INPUT', inPopup, false, type);
+  test('text boxes, textareas and editable text keep their keys', () => {
+    for (const tag of ['INPUT', 'TEXTAREA']) expect(keyPlace(el(tag))).toBe('typing');
+    for (const type of ['text', 'number', 'search', 'TEXT']) expect(keyPlace(input(type))).toBe('typing');
     expect(keyPlace(el('DIV', false, true))).toBe('typing');
     expect(keyPlace(el('INPUT', true))).toBe('typing');
+  });
+  test('checkboxes, sliders and selects are controls: no text undo of their own (#105)', () => {
+    for (const type of ['checkbox', 'radio', 'range', 'color']) expect(keyPlace(input(type))).toBe('control');
+    expect(keyPlace(el('SELECT'))).toBe('control');
+    expect(keyPlace(input('checkbox', true))).toBe('popup');
+  });
+  test('a control keeps the plain keys it uses itself (#105)', () => {
+    const keeps = (target: ReturnType<typeof el>, keys: string[]) => keys.filter(k => controlKeepsKey(target, k));
+    const keys = [' ', 'Enter', 'ArrowLeft', 'ArrowUp', 'Home', 'PageDown', 'm', 'Delete', 'Escape', '['];
+    expect(keeps(input('checkbox'), keys)).toEqual([' ', 'Enter']);
+    expect(keeps(input('range'), keys)).toEqual(['ArrowLeft', 'ArrowUp', 'Home', 'PageDown']);
+    expect(keeps(input('radio'), keys)).toEqual([' ', 'ArrowLeft', 'ArrowUp']);
+    expect(keeps(el('SELECT'), keys)).toEqual(keys);
   });
   test('anything inside an open menu or popup form belongs to the popup (#64)', () => {
     expect(keyPlace(el('BUTTON', true))).toBe('popup');
@@ -49,6 +64,7 @@ describe('where a key press lands', () => {
     expect(clipboardAction(press('z'), 'page')).toBeNull();
     expect(clipboardAction(press('c'), 'typing')).toBeNull();
     expect(clipboardAction(press('v'), 'popup')).toBeNull();
+    expect(clipboardAction(press('c'), 'control')).toBe('copy');
   });
 });
 

@@ -11,7 +11,7 @@ import type { Episode, MediaEntry } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
-import { clipboardAction, keyPlace } from './keys';
+import { clipboardAction, controlKeepsKey, keyPlace } from './keys';
 import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
@@ -509,6 +509,8 @@ export function Editor({ data, onDocument }: {
       // a header menu or popup form keeps its keys: a name typed there never runs a shortcut (#64);
       // Escape still closes the timeline's context menu
       if (place === 'popup' && !(e.key === 'Escape' && menu)) return;
+      // a focused checkbox, slider or select keeps the keys it uses (Space toggles, arrows step) (#105)
+      if (place === 'control' && t && controlKeepsKey(t as HTMLInputElement, e.key)) return;
       const step = e.shiftKey ? FPS : 1;
       const range = ioRange(playhead);
       let handled = true;

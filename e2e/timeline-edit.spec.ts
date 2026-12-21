@@ -306,6 +306,46 @@ test('inspector: item properties, Avatar settings with Re-level, and the gate as
   expect(doc.gate.bleedMarginDb).toBe(Number(moved!.split(' ')[0]));
 });
 
+test('undo and redo work while a checkbox, slider or select has focus; their own keys stay theirs (#105)', async ({ page }) => {
+  await open(page);
+  const avatarFields = page.getByTestId('avatar-fields');
+  const idle = avatarFields.getByLabel('Idle motions');
+  await expect(idle).toBeChecked();
+  await idle.click();
+  await expect(idle).not.toBeChecked();
+  await expect(idle).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(idle).toBeChecked();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(idle).not.toBeChecked();
+  await page.keyboard.press('Control+z');
+  await expect(idle).toBeChecked();
+  await page.keyboard.press('Control+y');
+  await expect(idle).not.toBeChecked();
+  // Space still toggles the focused checkbox (and doesn't start playback)
+  await page.keyboard.press(' ');
+  await expect(idle).toBeChecked();
+  await expect(page.getByRole('toolbar', { name: 'Transport' }).getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  // a focused slider: Ctrl+Z undoes the last edit (the Space toggle)
+  const bleed = page.getByTestId('gate-fields').getByRole('slider', { name: 'Bleed margin' });
+  await bleed.focus();
+  await page.keyboard.press('Control+z');
+  await expect(idle).not.toBeChecked();
+  await expect(bleed).toBeFocused();
+  // a focused select: Ctrl+Z undoes the change it just made
+  const motion = items(page, 'motions:host', 'motion').first();
+  const before = await motion.textContent();
+  await motion.click();
+  const select = page.getByRole('combobox', { name: 'Motion' });
+  await select.selectOption('think');
+  await expect(motion).toHaveText('◆think');
+  await select.focus();
+  await page.keyboard.press('Control+z');
+  await expect(motion).toHaveText(before!);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(motion).toHaveText('◆think');
+});
+
 test('an Overlay dropped from the palette gets a centred box, shows its handles and saves (#61)', async ({ page }) => {
   await open(page);
   const palette = page.getByRole('complementary', { name: 'Palette' });
