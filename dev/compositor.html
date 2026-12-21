@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Compositor check</title>
+<style>body{margin:0;background:#222;color:#ddd;font:13px system-ui} #out{width:960px;height:540px;display:block;background:repeating-conic-gradient(#555 0 25%,#777 0 50%) 0 0/24px 24px} pre{padding:8px}</style></head>
+<body>
+<canvas id="out"></canvas>
+<pre id="log">running…</pre>
+<script type="module">
+  import { runCheck, showRender } from '/src/render/check.ts';
+  window.showRender = showRender;
+  window.checkResult = runCheck().then(r => { document.getElementById('log').textContent = JSON.stringify(r, null, 2); return r; },
+    e => { document.getElementById('log').textContent = String(e?.stack ?? e); throw e; });
+</script>
+</body>
+</html>

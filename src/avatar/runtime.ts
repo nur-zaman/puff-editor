@@ -30,7 +30,7 @@ export function expressionAt(ranges: readonly ExpressionRange[], f: number): { e
 // engine modules are plain JS; these are the parts used here
 interface EngineRig { readonly rig: Rig; readonly engine: ReturnType<typeof createRig> }
 type BrainState = Parameters<Motion['setState']>[0];
-interface PhysicsInstance { step(P: Record<string, number>, dt: number): unknown; getState(): unknown; setState(s: unknown): void }
+interface PhysicsInstance { step(P: Record<string, number>, dt: number): unknown; chains: unknown[]; getState(): unknown; setState(s: unknown): void }
 interface SpriteState { step(P: Record<string, number>, dt: number): unknown; getState(): unknown; setState(s: unknown): void }
 
 export interface PoseRig extends EngineRig {
@@ -51,7 +51,8 @@ export interface AvatarInputs {
   levels: ArrayLike<number> | null;
 }
 
-export interface PoseFrame extends VisiblePose { phys: unknown; sprite: unknown }
+/** A visible Pose's physics output, tassel chains and sprite frame (live objects: deform before the next step). */
+export interface PoseFrame extends VisiblePose { phys: unknown; chains: unknown[]; sprite: unknown }
 export interface AvatarFrame { frame: number; P: Record<string, number>; visible: PoseFrame[] }
 
 /**
@@ -84,8 +85,8 @@ export function createAvatarRuntime(inputs: AvatarInputs, startFrame = 0) {
     brain.setLip(inputs.mouth ? mouthAt(inputs.mouth, f) : null);
     brain.setExpressionFrame(expressionAt(avatar.expressions, f));
     const P = brain.update(DT) as unknown as Record<string, number>;
-    const out = new Map<string, { phys: unknown; sprite: unknown }>();
-    for (const [id, s] of perPose) out.set(id, { phys: s.physics.step(P, DT), sprite: s.sprites ? s.sprites.step(P, DT) : null });
+    const out = new Map<string, { phys: unknown; chains: unknown[]; sprite: unknown }>();
+    for (const [id, s] of perPose) out.set(id, { phys: s.physics.step(P, DT), chains: s.physics.chains, sprite: s.sprites ? s.sprites.step(P, DT) : null });
     return { frame: f, P, visible: resolution.visibleAt(f).map(v => ({ ...v, ...out.get(v.poseId)! })) };
   }
 
