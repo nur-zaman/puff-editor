@@ -58,6 +58,7 @@ export function validateEpisode(value: unknown): string[] {
     const p = `avatars[${i}]`;
     if (!isObj(a)) { check(false, p, 'must be an object'); return; }
     for (const k of ['id', 'characterId', 'initialPoseId']) check(isStr(a[k]), `${p}.${k}`, 'must be a string');
+    check(a.name === undefined || (typeof a.name === 'string' && a.name.trim().length > 0), `${p}.name`, 'must be a non-empty string when present');
     check(isInt(a.seed), `${p}.seed`, 'must be an integer');
     check(typeof a.idleMotions === 'boolean' && typeof a.listeningReactions === 'boolean', p, 'idleMotions and listeningReactions must be booleans');
     const s = a.speaker;

@@ -61,9 +61,24 @@ export async function loadEpisodeData(id: string): Promise<EpisodeData> {
   const characterIds = [...new Set(episode.avatars.map(a => a.characterId))];
   const characters = Object.fromEntries(await Promise.all(characterIds.map(async c =>
     [c, await getJson<CharacterDetail>(`/api/library/${e(c)}`).catch(() => null)] as const)));
-  const shas = [...new Set(episode.avatars.map(a => episode.media[a.speaker.media]?.sha256).filter((s): s is string => !!s))];
+  const shas = speakerShas(episode);
   const caches = Object.fromEntries(await Promise.all(shas.map(async sha => [sha, await loadSpeakerCache(id, sha)] as const)));
   return { id, episode, readOnly, errors, autosaveNewer, characters, caches };
+}
+
+/** The Speaker sha256s of a document's Avatars (the caches the editor needs). */
+export const speakerShas = (episode: Episode) =>
+  [...new Set(episode.avatars.map(a => episode.media[a.speaker.media]?.sha256).filter((s): s is string => !!s))];
+
+/**
+ * What the page hasn't loaded for a document: Characters and Speaker caches of Avatars added (or
+ * brought back by undo, redo or an autosave restore) after it opened.
+ */
+export function missingResources(episode: Episode, data: Pick<EpisodeData, 'characters' | 'caches'>): { characters: string[]; shas: string[] } {
+  return {
+    characters: [...new Set(episode.avatars.map(a => a.characterId))].filter(c => !(c in data.characters)),
+    shas: speakerShas(episode).filter(s => !(s in data.caches)),
+  };
 }
 
 /** Reloads one Character (a Pose built or rebuilt while the page is open). */
@@ -71,9 +86,9 @@ export const loadCharacter = (id: string) => getJson<CharacterDetail>(`/api/libr
 
 export { derive, type Derived } from '../scene/derive';
 
-/** Display name of each Avatar: its Character's name, numbered when two share one. */
+/** Display name of each Avatar: its own name, else its Character's name; numbered when two share one. */
 export function avatarNames(episode: Episode, characters: Record<string, CharacterDetail | null>): Record<string, string> {
-  const base = episode.avatars.map(a => characters[a.characterId]?.name ?? a.characterId);
+  const base = episode.avatars.map(a => a.name?.trim() || (characters[a.characterId]?.name ?? a.characterId));
   return Object.fromEntries(episode.avatars.map((a, i) => {
     const same = base.filter(n => n === base[i]).length;
     return [a.id, same > 1 ? `${base[i]} ${base.slice(0, i + 1).filter(n => n === base[i]).length}` : base[i]];
