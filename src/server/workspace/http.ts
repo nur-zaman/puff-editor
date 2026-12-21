@@ -43,6 +43,8 @@ export interface WorkspaceServerOptions {
   rhubarbInstall?: Pick<InstallOptions, 'fetch' | 'sha256' | 'target'>;
   /** A render segment with no frames for this long fails its job (default 2 min); shorter only for checks. */
   renderStallMs?: number;
+  /** A /render tab's claim on its job lapses this long after its last request (default 60 s, #103); shorter only for checks. */
+  renderClaimMs?: number;
   /** The MP4 encoder (an ffmpeg name or nvenc/qsv/amf/x264); default PUFF_VIDEO_ENCODER, else probed (#80). */
   videoEncoder?: string;
 }
@@ -66,7 +68,7 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     void media.prepare(store.episodeDir(id), entries).then(errors => { for (const error of errors) events.send('media-error', { episodeId: id, error }); });
   };
   // render events go to every open tab after each batch of frames: they leave out the Episode snapshot
-  renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames, stallMs: options.renderStallMs, videoEncoder: options.videoEncoder });
+  renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames, stallMs: options.renderStallMs, claimMs: options.renderClaimMs, videoEncoder: options.videoEncoder });
   const queue = renders;
   // Install Rhubarb (#76): the fetch-rhubarb script's own download, sha256 check and unpack, into
   // vendor/rhubarb only; one install at a time, progress as events
@@ -183,6 +185,8 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         }
         return params;
       };
+      /** The /render tab making the request (#103); a request without one is one anonymous runner. */
+      const runner = () => String(req.headers['x-render-runner'] ?? '').slice(0, 100);
       let p: string[] | null;
 
       if (isFile) {
@@ -322,20 +326,24 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         json(201, { job: await queue.create(p[0], kind, episode, range) }); return true;
       }
       if ((p = route('GET', 'render/jobs'))) { json(200, { jobs: (await queue.list()).map(({ snapshot: _snapshot, ...rest }) => rest) }); return true; }
-      if ((p = route('POST', 'render/next'))) { json(200, { job: await queue.next() }); return true; }
+      // the /render tab that runs a job names itself in X-Render-Runner; only the one holding the job may drive it (#103)
+      if ((p = route('POST', 'render/next'))) { json(200, await queue.next(runner())); return true; }
       if ((p = route('GET', 'render/jobs/:'))) { json(200, { job: await queue.get(p[0]) }); return true; }
       if ((p = route('GET', 'render/jobs/:/changed-poses'))) { json(200, { changed: await queue.changedPoses(p[0]) }); return true; }
-      if ((p = route('POST', 'render/jobs/:/restart'))) { json(200, { job: await queue.restart(p[0]) }); return true; }
-      if ((p = route('POST', 'render/jobs/:/prepare'))) { json(200, { job: await queue.prepare(p[0]) }); return true; }
-      if ((p = route('POST', 'render/jobs/:/audio'))) { json(200, { job: await queue.audio(p[0]) }); return true; }
-      if ((p = route('POST', 'render/jobs/:/segments/:/start'))) { json(200, await queue.startSegment(p[0], Number(p[1]))); return true; }
+      if ((p = route('POST', 'render/jobs/:/heartbeat'))) { json(200, await queue.heartbeat(p[0], runner())); return true; }
+      if ((p = route('POST', 'render/jobs/:/restart'))) { json(200, { job: await queue.restart(p[0], runner()) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/prepare'))) { json(200, { job: await queue.prepare(p[0], runner()) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/audio'))) { json(200, { job: await queue.audio(p[0], runner()) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/segments/:/start'))) { json(200, await queue.startSegment(p[0], Number(p[1]), runner())); return true; }
       if ((p = route('POST', 'render/jobs/:/segments/:/frames'))) {
         if (req.headers['content-type'] !== 'application/octet-stream') throw new StoreError(400, 'Send raw RGBA frames as application/octet-stream.');
-        json(200, await queue.frames(p[0], Number(p[1]), req)); return true;
+        json(200, await queue.frames(p[0], Number(p[1]), req, runner())); return true;
       }
-      if ((p = route('POST', 'render/jobs/:/segments/:/end'))) { json(200, { job: await queue.endSegment(p[0], Number(p[1])) }); return true; }
-      if ((p = route('POST', 'render/jobs/:/finalize'))) { json(200, await queue.finalize(p[0])); return true; }
-      if ((p = route('POST', 'render/jobs/:/fail'))) { json(200, { job: await queue.fail(p[0], String((await body(req)).error ?? 'The render page failed.')) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/segments/:/end'))) { json(200, { job: await queue.endSegment(p[0], Number(p[1]), runner()) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/finalize'))) { json(200, await queue.finalize(p[0], runner())); return true; }
+      if ((p = route('POST', 'render/jobs/:/fail'))) { json(200, { job: await queue.fail(p[0], String((await body(req)).error ?? 'The render page failed.'), runner()) }); return true; }
+      // a closing /render tab lets go with navigator.sendBeacon (no headers, so the runner is in the path)
+      if ((p = route('POST', 'render/runners/:/release'))) { queue.release(p[0]); json(200, { released: true }); return true; }
       if ((p = route('POST', 'render/jobs/:/cancel'))) { json(200, { job: await queue.cancel(p[0]) }); return true; }
       if ((p = route('POST', 'render/jobs/:/resume'))) { json(200, { job: await queue.resume(p[0]) }); return true; }
       if ((p = route('DELETE', 'render/jobs/:'))) { await queue.discard(p[0]); json(200, { discarded: p[0] }); return true; }

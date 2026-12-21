@@ -223,3 +223,27 @@ test('a /render tab that stops sending fails its job with a message; Resume keep
   expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');
   await render.close();
 });
+
+test('two /render tabs in different browsers: one runs the job, the other waits and takes over when it closes (#103)', async ({ page, context, browser }) => {
+  await clearQueue(page);
+  await openEditor(page);
+  await marks(page, 0, 270);                       // 6 segments
+  const opened = context.waitForEvent('page');
+  await queue(page, 'MP4 of I→O range');
+  const first = await opened;
+  // another browser profile: the Web Lock doesn't see the first tab, the server's claim does
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await second.goto(`${base}/render`);
+  await expect(second.getByTestId('render-title')).toContainText('Another /render tab is running this job');
+  await expect.poll(async () => (await onlyJob(page))?.segmentsDone.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(1);
+  expect((await onlyJob(page))?.state).toBe('running');
+  // the first tab goes away mid-render (navigating off fires pagehide as closing a tab does; Playwright's
+  // close() skips it): it lets go of the job, and the second takes over and finishes it with every frame
+  await first.goto('about:blank');
+  await first.close();
+  await expect(second.getByTestId('render-done').locator('li')).toHaveCount(1, { timeout: 180_000 });
+  const output = (await second.getByTestId('render-done').locator('li').getAttribute('data-output'))!;
+  expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');
+  await other.close();
+});

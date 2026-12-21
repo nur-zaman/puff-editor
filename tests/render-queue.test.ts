@@ -14,6 +14,8 @@ import { chooseEncoder } from '../src/server/render/encoder';
 const W = 64, H = 36, FRAME = W * H * 4;
 /** An open segment fails its job after this long without frames (the real one is 2 min). */
 const STALL_MS = 5000;
+/** A /render tab's claim on its job lapses after this long without requests (the real one is 60 s). */
+const CLAIM_MS = 1500;
 let root: string, ws: WorkspaceServer, http: Server, base: string, token: string;
 
 const api = async (path: string, init: RequestInit = {}) => {
@@ -62,7 +64,7 @@ async function run(kind: 'mp4' | 'alpha', range?: { start: number; end: number }
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'puff-render-'));
-  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10, renderStallMs: STALL_MS, videoEncoder: 'libx264' });
+  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10, renderStallMs: STALL_MS, renderClaimMs: CLAIM_MS, videoEncoder: 'libx264' });
   await ws.ready;
   http = createServer((req, res) => { void ws.handle(req, res); });
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
@@ -234,6 +236,53 @@ describe('render queue with ffmpeg', () => {
       expect(statuses.filter(s => s !== 200)).toEqual([]);
       await api(`/api/render/jobs/${created.job.id}`, { method: 'DELETE' });
     }
+  }, 60_000);
+
+  test('one runner holds a job: a /render tab in another browser waits, its frames are refused, and it takes over a lapsed or released claim (#103)', async () => {
+    const as = (runner: string) => ({ 'X-Render-Runner': runner });
+    const postAs = (runner: string, path: string, value?: unknown) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...as(runner) }, body: JSON.stringify(value ?? {}) });
+    const framesAs = (runner: string, job: string, seg: number, bytes: Buffer) => api(`/api/render/jobs/${job}/segments/${seg}/frames`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...as(runner) }, body: new Uint8Array(bytes) });
+    const taken = { status: 409, message: '409 Another /render tab is running this job.' };
+    const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 15 } });
+    // both tabs ask at once (the issue's two browsers): one gets the job, the other is told it is taken
+    const [a, b] = await Promise.all([postAs('tab-a', '/api/render/next'), postAs('tab-b', '/api/render/next')]);
+    expect(a.job.id).toBe(job.id);
+    expect(b).toMatchObject({ job: null, busy: { id: job.id, episodeId: 'ep' } });
+    await postAs('tab-a', `/api/render/jobs/${job.id}/audio`);
+    await postAs('tab-a', `/api/render/jobs/${job.id}/segments/0/start`);
+    await framesAs('tab-a', job.id, 0, frames(6, [9, 9, 9]));
+    // the other tab can't open the segment again, add frames to it, or fail the job
+    await expect(postAs('tab-b', `/api/render/jobs/${job.id}/segments/0/start`)).rejects.toMatchObject(taken);
+    await expect(framesAs('tab-b', job.id, 0, frames(4, [9, 9, 9]))).rejects.toMatchObject(taken);
+    await expect(postAs('tab-b', `/api/render/jobs/${job.id}/fail`, { error: 'Segment 0 got 14 of 10 frames.' })).rejects.toMatchObject(taken);
+    await expect(postAs('tab-b', `/api/render/jobs/${job.id}/heartbeat`)).rejects.toMatchObject(taken);
+    expect((await postAs('tab-a', `/api/render/jobs/${job.id}/heartbeat`)).held).toBe(true);
+    // so the segment gets exactly its frames (the bug: "Segment 0 got 336 of 300 frames")
+    await framesAs('tab-a', job.id, 0, frames(4, [9, 9, 9]));
+    expect((await postAs('tab-a', `/api/render/jobs/${job.id}/segments/0/end`)).job.segmentsDone).toEqual([0]);
+    // the holder stops renewing (hung or closed without a word): the claim lapses and the other tab takes over
+    await postAs('tab-a', `/api/render/jobs/${job.id}/segments/1/start`);
+    expect((await postAs('tab-b', '/api/render/next')).busy?.id).toBe(job.id);
+    await new Promise(done => setTimeout(done, CLAIM_MS + 200));
+    expect((await postAs('tab-b', '/api/render/next')).job).toMatchObject({ id: job.id, state: 'running', segmentsDone: [0] });
+    // the stale tab is refused from then on, even though tab-b hasn't sent anything yet
+    await expect(framesAs('tab-a', job.id, 1, frames(1, [9, 9, 9]))).rejects.toMatchObject(taken);
+    expect((await postAs('tab-a', '/api/render/next')).busy?.id).toBe(job.id);
+    // a closing tab releases its claim (sendBeacon), so a waiting one takes over at once
+    await post('/api/render/runners/tab-b/release');
+    expect((await postAs('tab-a', '/api/render/next')).job.id).toBe(job.id);
+    await postAs('tab-a', `/api/render/jobs/${job.id}/segments/1/start`);
+    await framesAs('tab-a', job.id, 1, frames(5, [9, 9, 9]));
+    await postAs('tab-a', `/api/render/jobs/${job.id}/segments/1/end`);
+    const { output } = await postAs('tab-a', `/api/render/jobs/${job.id}/finalize`);
+    expect(probe(join(root, 'episodes/ep', output)).streams[0]).toMatchObject({ nb_read_frames: '15' });
+    // Cancel and Resume come from any tab or the editor and drop the claim
+    const second = (await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } })).job;
+    expect((await postAs('tab-a', '/api/render/next')).job.id).toBe(second.id);
+    await post(`/api/render/jobs/${second.id}/cancel`);
+    await post(`/api/render/jobs/${second.id}/resume`);
+    expect((await postAs('tab-b', '/api/render/next')).job.id).toBe(second.id);
+    await api(`/api/render/jobs/${second.id}`, { method: 'DELETE' });
   }, 60_000);
 
   test('a short segment is refused, and only whole frames are accepted', async () => {
