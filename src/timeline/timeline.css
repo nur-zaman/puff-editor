@@ -1,0 +1,77 @@
+/* Episode editor (spec §8, layout variant C). Scoped under .episode-page. */
+.episode-page {
+  --bg: #1c1c22; --panel: #202027; --line: #2d2d36; --text: #dcdce4; --muted: #8b8b98; --accent: #ff4d5e;
+  display: grid; height: 100vh; overflow: hidden;
+  grid-template-columns: 200px minmax(0, 1fr) 280px;
+  grid-template-rows: auto minmax(160px, 40vh) auto minmax(0, 1fr);
+  grid-template-areas: "bar bar bar" "palette preview inspector" "palette transport inspector" "palette timeline inspector";
+  background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, sans-serif;
+}
+.episode-page.loading-state, .episode-page.error-state { display: block; padding: 24px; }
+.episode-page .muted { color: var(--muted); }
+.episode-page .small { font-size: 12px; }
+.episode-page button { background: #2a2a33; color: var(--text); border: 1px solid #3a3a45; border-radius: 4px; padding: 2px 9px; font: inherit; cursor: pointer; }
+.episode-page button:disabled { opacity: 0.5; cursor: default; }
+.episode-page button:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 1px; }
+.episode-page a { color: #9db8ff; }
+
+.episode-bar { grid-area: bar; display: flex; align-items: baseline; gap: 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #18181d; }
+.episode-bar h1 { font-size: 15px; margin: 0; font-weight: 600; }
+.episode-page .badge.warn { background: #5a3d12; color: #ffd58a; border-radius: 3px; padding: 1px 6px; font-size: 12px; }
+
+.palette { grid-area: palette; overflow-y: auto; padding: 8px 10px; border-right: 1px solid var(--line); background: var(--panel); }
+.palette h2 { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 6px; font-weight: 600; }
+.palette ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.palette .chip { border: 1px solid #3a3a45; border-radius: 12px; padding: 2px 9px; background: #26262e; }
+
+.preview-area { grid-area: preview; display: flex; align-items: center; justify-content: center; background: #000; min-height: 0; overflow: hidden; }
+.stage { height: 100%; max-width: 100%; background: #24242c; position: relative; }
+.stage-time { position: absolute; left: 6px; top: 6px; font: 12px ui-monospace, monospace; background: rgba(0, 0, 0, 0.6); padding: 1px 6px; border-radius: 3px; }
+
+.transport { grid-area: transport; display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); background: var(--panel); }
+.transport .timecode { font: 600 14px ui-monospace, monospace; }
+.transport .spacer { flex: 1; }
+
+.episode-page .timeline-area { grid-area: timeline; overflow-y: auto; overflow-x: hidden; min-height: 0; margin: 0; padding: 0; max-width: none; }
+.overview { position: relative; cursor: grab; border-bottom: 1px solid var(--line); touch-action: none; }
+.overview canvas { display: block; }
+.overview-window { position: absolute; top: 0; bottom: 0; border: 1px solid #e8e8f0; background: rgba(255, 255, 255, 0.08); pointer-events: none; box-sizing: border-box; }
+
+.timeline { position: relative; user-select: none; }
+.ruler-row, .lane-row { display: flex; }
+.lane-head { flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 6px; border-right: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.ruler { position: relative; height: 20px; border-bottom: 1px solid var(--line); cursor: text; overflow: hidden; background: #19191e; }
+.ruler .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid #3c3c48; padding-left: 3px; font: 10px ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
+.lanes { position: relative; }
+.lane-row.first { border-top: 1px solid var(--line); }
+.lane { position: relative; overflow: hidden; background: #1f1f26; }
+.lane-row:nth-child(even) .lane { background: #1d1d24; }
+.group-toggle { background: none !important; border: none !important; padding: 0 !important; font-weight: 500; text-align: left; white-space: nowrap; }
+.sub-label { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.lane-canvas { position: absolute; left: 0; top: 0; display: block; }
+
+.item { position: absolute; top: 2px; bottom: 2px; box-sizing: border-box; border-radius: 3px; overflow: hidden; cursor: pointer; font-size: 11px; color: #111; }
+.item-label { padding: 0 5px; white-space: nowrap; line-height: 18px; }
+.item.selected { outline: 2px solid #fff; outline-offset: -1px; }
+.item.expression { opacity: 0.88; }
+.item.pose-held, .item.pose-fade { top: 0; bottom: 0; border-radius: 0; color: #cfe; cursor: default; }
+.item.mute { background: #55555f; color: #ddd; }
+.item.clip { background: #3e4a66; color: #e4e8f4; border: 1px solid #5d6a8a; }
+.item.clip.behind { background: #44395e; }
+.item.clip.cutaway { background: #5e3a3a; }
+.item.clip.background { background: #2f4a44; border-color: #4a6a62; }
+.marker { position: absolute; top: 2px; transform: translateX(-5px); white-space: nowrap; font-size: 11px; cursor: pointer; }
+.marker .diamond { margin-right: 3px; font-size: 10px; }
+.marker.selected { text-decoration: underline; }
+.marker.pose-switch { top: 3px; padding: 0 4px; border-left: 2px solid #e8e8f0; transform: none; color: #e8f2ff; background: rgba(0, 0, 0, 0.35); }
+.marker.pose-switch.error { border-left-color: var(--accent); color: #ffb3bb; text-decoration: line-through; }
+.summary-mark { position: absolute; top: 6px; bottom: 6px; border-radius: 1px; opacity: 0.85; }
+.playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent); pointer-events: none; }
+
+.inspector { grid-area: inspector; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+.inspector h2 { font-size: 13px; margin: 0 0 8px; }
+.inspector dl { margin: 0 0 12px; }
+.inspector dl div { display: flex; gap: 8px; padding: 2px 0; }
+.inspector dt { color: var(--muted); min-width: 86px; }
+.inspector dd { margin: 0; }
+.inspector kbd { border: 1px solid #444; border-radius: 3px; padding: 0 4px; font-size: 11px; }
