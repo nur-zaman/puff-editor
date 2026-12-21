@@ -78,7 +78,8 @@ export class RenderQueue {
    */
   private hold(id: string, runner: string) {
     const claim = this.claims.get(id);
-    if (claim && claim.runner !== runner) throw new StoreError(409, TAKEN);
+    // a released tab's requests still in flight (a frames batch, a heartbeat) don't take the claim back
+    if ((claim && claim.runner !== runner) || this.released.has(runner)) throw new StoreError(409, TAKEN);
     this.claims.set(id, { runner, until: this.clock() + (this.options.claimMs ?? CLAIM_MS) });
   }
 
@@ -86,7 +87,12 @@ export class RenderQueue {
   async heartbeat(id: string, runner: string) { await this.running(id, runner); return { held: true }; }
 
   /** A closing /render tab lets go of its jobs at once, so another tab can take over without waiting for the claim to lapse. */
-  release(runner: string) { for (const c of this.claims.values()) if (c.runner === runner) c.until = 0; }
+  release(runner: string) {
+    this.released.add(runner);
+    for (const c of this.claims.values()) if (c.runner === runner) c.until = 0;
+  }
+  /** Runners that let go (their tab closed); one that asks next() again (a reconnected or restored tab) is back. */
+  private released = new Set<string>();
 
   /**
    * The MP4 encoder new jobs use, probed once (#80). The app calls this at startup so the probe is
@@ -183,6 +189,7 @@ export class RenderQueue {
   }
   private nextChain: Promise<void> = Promise.resolve();
   private async nextNow(runner: string): Promise<NextJob> {
+    this.released.delete(runner);
     const jobs = await this.list();
     const job = jobs.find(j => j.state === 'running') ?? jobs.find(j => j.state === 'queued') ?? null;
     if (!job) return { job: null };

@@ -303,7 +303,9 @@ describe('render queue with ffmpeg', () => {
     expect((await api('/api/render/next', as('tab-x'))).job.id).toBe(job.id);
     expect((await api('/api/render/next', as('tab-y'))).busy.id).toBe(job.id);
     stream.abort();
-    await expect.poll(async () => (await api('/api/render/next', as('tab-y'))).job?.id, { timeout: 5000, interval: 100 }).toBe(job.id);
+    // a request the closed tab had in flight doesn't take the job back
+    await expect.poll(async () => (await fetch(`${base}/api/render/jobs/${job.id}/heartbeat`, as('tab-x'))).status, { timeout: 5000, interval: 100 }).toBe(409);
+    expect((await api('/api/render/next', as('tab-y'))).job.id).toBe(job.id);
     await api(`/api/render/jobs/${job.id}`, { method: 'DELETE' });
   }, 30_000);
 
