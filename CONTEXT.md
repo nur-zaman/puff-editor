@@ -6,6 +6,10 @@
 
 **Pose**: one drawn and rigged illustration of a Character (standing, sitting…). Each Pose is a separate rigged avatar project. All Poses share the same parameters, so lip sync and expressions carry across them.
 
+**Pose alignment**: where a Pose sits relative to its Character's other Poses (an anchor point and a scale), set once in the Library so switching Poses doesn't make the Character jump. The Layout positions this anchor.
+
+**Library**: the shared collection of Characters and their Poses, used by every Episode. Fixing a Pose in the Library changes it in every Episode that uses it.
+
 **Avatar**: a Character placed in an Episode. It has a current Pose, a position, scale and flip from the Layout, and is driven by one Speaker track.
 
 **Speaker track**: the recorded audio file of one person. One per Avatar. The final audio is the speaker tracks mixed.
@@ -18,11 +22,13 @@
 
 **Expression range**: a timeline range during which an Avatar holds an expression (smile, shy…), blending in and out at the edges.
 
-**Pose switch**: a timeline range that sets which Pose an Avatar shows, entered with a cut or crossfade.
+**Pose switch**: a point on the timeline where an Avatar changes to another Pose, with a cut or a crossfade that begins at the switch point. The Pose holds until the next switch; an Avatar starts in its initial Pose.
 
-**Idle behavior**: automatic motion with no markers: blinking, breathing, small sway, and occasional seeded random idle motions.
+**Idle behavior**: automatic motion with no markers: blinking, breathing, small sway, and occasional seeded random idle motions. It always gives way to a Motion, Expression range or Pose switch placed by hand, and editing a marker never reshuffles it elsewhere.
 
-**Listening reaction**: an automatic small nod or glance toward the speaker while an Avatar's own Speaker track is silent and another one is talking.
+**Listening reaction**: an automatic glance toward the talking Avatar (by its place in the Layout) plus an occasional small nod, while an Avatar is not Talking and another one is.
+
+**Talking**: a Speaker track counts as talking while it is clearly above its own background noise and not much quieter than the loudest track, so mic bleed from the other person doesn't count. Mute-mouth ranges don't change it.
 
 **Background track**: a timeline track of still images or videos filling the frame behind everything; shorter videos loop.
 
@@ -34,4 +40,8 @@
 
 **Episode render**: the finished video: 1080p, 30 fps, MP4, rendered offline frame by frame.
 
-**Alpha export**: an avatars-only render with a transparent background (ProRes 4444) for finishing in DaVinci Resolve.
+**Alpha export**: an avatars-only render with a transparent background (ProRes 4444) for finishing in DaVinci Resolve. Carries the mixed speaker audio.
+
+**Render job**: one queued Episode render or Alpha export. It works from a snapshot of the Episode taken when the job starts, so later edits don't change it, and a cancelled or interrupted job can be resumed. Jobs run one at a time.
+
+**Range render**: a Render job covering only an in/out range of an Episode, for quick checks. Unlike a Short, it creates no new Episode.
