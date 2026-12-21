@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createEpisode } from '../src/episode/create';
@@ -11,10 +10,11 @@ import { createAnalyzer, SAMPLE_RATE } from '../src/server/media/analyze';
 import { cacheFile, safeName } from '../src/server/media/pipeline';
 import { rhubarbAvailable } from '../src/server/media/tools';
 import { createWorkspaceServer, type WorkspaceServer } from '../src/server/workspace/http';
+import { userMediaScratch } from './helpers/scratch';
 
 // real speech for the Rhubarb test; the test is skipped where it (or Rhubarb) is missing
 const SPEECH = process.env.PUFF_TEST_SPEECH || 'E:/puff-tools/lipsync-test/clip_bn.wav';
-const scratch = mkdtempSync(join(tmpdir(), 'puff-media-src-'));
+const scratch = userMediaScratch('media-src-');
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-hide_banner', '-v', 'error', '-y', ...args]);
 const tone = join(scratch, 'tone.wav');
 const clip = join(scratch, 'Clip one.avi');
@@ -27,7 +27,7 @@ beforeAll(async () => {
   ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-filter_complex', '[0]volume=0.6366[a];[1]atrim=duration=1[b];[a][b]concat=n=2:v=0:a=1', '-c:a', 'pcm_s16le', tone);
   ffmpeg('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=30:duration=1', '-c:v', 'mpeg4', clip);
   if (existsSync(SPEECH)) ffmpeg('-i', SPEECH, '-t', '12', '-c', 'copy', speech);
-  root = mkdtempSync(join(tmpdir(), 'puff-media-ws-'));
+  root = userMediaScratch('media-ws-');
   ws = createWorkspaceServer(root, { watch: false });
   ws.events.send = (event, data) => { events.push({ event, data: data as Record<string, unknown> }); };
   http = createServer((req, res) => { void ws.handle(req, res); });
@@ -37,7 +37,14 @@ beforeAll(async () => {
   await ws.store.createEpisode('ep1', 'landscape');
   token = ws.locks.acquire('episode:ep1').token!;
 }, 60_000);
-afterAll(() => { ws.close(); http.closeAllConnections(); http.close(); rmSync(scratch, { recursive: true, force: true }); });
+afterAll(async () => {
+  ws.close(); http.closeAllConnections(); http.close();
+  // background cache jobs started by the last opens finish (or skip) before the folder goes
+  await ws.media.prepare(join(root, 'episodes/ep1'), []);
+  await new Promise(r => setTimeout(r, 1000));
+  rmSync(scratch, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
 
 const upload = async (path: string, name: string, withToken = true) => {
   const res = await fetch(`${base}/api/episodes/ep1/media?name=${encodeURIComponent(name)}`, { method: 'POST', body: readFileSync(path), headers: withToken ? { 'X-Lock-Token': token } : {} });
