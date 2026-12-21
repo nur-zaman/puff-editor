@@ -246,6 +246,7 @@ test('two /render tabs in different browsers: one runs the job, the other waits 
   const output = (await second.getByTestId('render-done').locator('li').getAttribute('data-output'))!;
   expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');
   await other.close();
+});
 
 test('a refused render opens no /render tab, and its message stays one line in the header (#108)', async ({ page, context }) => {
   await clearQueue(page);
