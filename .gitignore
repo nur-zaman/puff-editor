@@ -13,7 +13,7 @@ samples/**/review/
 .playwright-mcp/
 
 # Puff Editor
-workspace/
+/workspace/
 # Rhubarb is fetched by tools/fetch-rhubarb.mjs; only its licence may be committed.
 vendor/rhubarb/*
 !vendor/rhubarb/LICENSE.md
