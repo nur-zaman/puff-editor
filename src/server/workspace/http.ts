@@ -43,6 +43,8 @@ export interface WorkspaceServerOptions {
   rhubarbInstall?: Pick<InstallOptions, 'fetch' | 'sha256' | 'target'>;
   /** A render segment with no frames for this long fails its job (default 2 min); shorter only for checks. */
   renderStallMs?: number;
+  /** The MP4 encoder (an ffmpeg name or nvenc/qsv/amf/x264); default PUFF_VIDEO_ENCODER, else probed (#80). */
+  videoEncoder?: string;
 }
 type InstallOptions = NonNullable<Parameters<typeof installRhubarb>[0]>;
 
@@ -64,7 +66,7 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     void media.prepare(store.episodeDir(id), entries).then(errors => { for (const error of errors) events.send('media-error', { episodeId: id, error }); });
   };
   // render events go to every open tab after each batch of frames: they leave out the Episode snapshot
-  renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames, stallMs: options.renderStallMs });
+  renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames, stallMs: options.renderStallMs, videoEncoder: options.videoEncoder });
   const queue = renders;
   // Install Rhubarb (#76): the fetch-rhubarb script's own download, sha256 check and unpack, into
   // vendor/rhubarb only; one install at a time, progress as events

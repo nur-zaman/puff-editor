@@ -65,6 +65,7 @@ root.innerHTML = `
     <progress data-testid="render-progress" max="1" value="0"></progress>
     <p data-testid="render-stats" class="stats muted"></p>
     <p data-testid="render-cost" class="stats muted"></p>
+    <p data-testid="render-hardware" class="stats muted"></p>
     <div data-testid="render-warnings" class="warnings"></div>
     <div class="actions">
       <button type="button" data-action="cancel" disabled>Cancel</button>
@@ -194,6 +195,7 @@ async function runJob(job: RenderJob) {
   ($('render-progress') as HTMLProgressElement).value = 0;
   $('render-stats').textContent = '';
   $('render-cost').textContent = '';
+  $('render-hardware').textContent = '';
   $('render-title').textContent = `${job.episodeId} · ${job.kind === 'mp4' ? 'MP4' : 'Alpha export'} · frames ${job.range.start}–${job.range.end}`;
   for (const w of job.warnings) warn(w);
   // resuming always uses the snapshot; a Library Pose that changed since is worth a restart
@@ -234,7 +236,11 @@ async function runJob(job: RenderJob) {
       if (job.segmentsDone.includes(seg.index)) continue;
       // simulate without drawing up to the segment (from 0: the range's in-point or the resume point)
       for (const [, rt] of runtimes) rt.simulateTo(seg.start);
-      const { frameBytes } = await post<{ frameBytes: number }>(`/api/render/jobs/${job.id}/segments/${seg.index}/start`);
+      const { frameBytes, encoder } = await post<{ frameBytes: number; encoder: { name: string; hardware: boolean } }>(`/api/render/jobs/${job.id}/segments/${seg.index}/start`);
+      // which GPU drew the frames and which encoder (GPU or CPU) encodes them (#80)
+      const hw = $('render-hardware');
+      hw.textContent = `Drawing on ${comp.gpu} · Encoding with ${encoder.name} (${encoder.hardware ? 'GPU' : 'CPU'})`;
+      hw.dataset.gpu = comp.gpu; hw.dataset.encoder = encoder.name;
       // in flight at once: two readbacks (the compositor's two PBOs) and one POST, so drawing,
       // the GPU copy and the encoder overlap; frames still reach ffmpeg strictly in order
       let batch: Uint8Array[] = [];

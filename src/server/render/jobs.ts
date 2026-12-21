@@ -10,6 +10,31 @@ export type RenderKind = 'mp4' | 'alpha';
 /** The Web Lock a /render tab holds while it runs the queue: one runner at a time, and the editor won't reopen it. */
 export const RENDER_RUNNER_LOCK = 'puff-render-runner';
 export type JobState = 'queued' | 'running' | 'cancelled' | 'failed';
+
+/** The MP4's H.264 encoders: the GPU ones are probed in this order at startup, libx264 is the fallback (#80). */
+export const H264_ENCODERS = ['h264_nvenc', 'h264_qsv', 'h264_amf', 'libx264'] as const;
+export type H264Encoder = typeof H264_ENCODERS[number];
+export const isHardwareEncoder = (encoder: string) => encoder !== 'libx264' && encoder !== 'prores_ks';
+/** The encoder's input: the GPU encoders want NV12 (both are 4:2:0, the stream reads back as yuv420p). */
+export const encoderPixFmt = (encoder: H264Encoder) => encoder === 'libx264' ? 'yuv420p' : 'nv12';
+/** Rate control comparable to x264 CRF 18 at 1080p. */
+export function h264Args(encoder: H264Encoder): string[] {
+  switch (encoder) {
+    case 'h264_nvenc': return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-profile:v', 'high'];
+    case 'h264_qsv': return ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', '20', '-profile:v', 'high'];
+    case 'h264_amf': return ['-c:v', 'h264_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', '18', '-qp_p', '20', '-qp_b', '20', '-profile:v', 'high'];
+    default: return ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-profile:v', 'high'];
+  }
+}
+/** PUFF_VIDEO_ENCODER: an ffmpeg name (`h264_qsv`) or a short one (`nvenc`, `qsv`, `amf`, `x264`, `cpu`). */
+export function parseEncoderOverride(value: string | undefined): H264Encoder | null {
+  const v = value?.trim().toLowerCase();
+  if (!v) return null;
+  if (v === 'x264' || v === 'cpu') return 'libx264';
+  const name = v.startsWith('h264_') || v === 'libx264' ? v : `h264_${v}`;
+  if ((H264_ENCODERS as readonly string[]).includes(name)) return name as H264Encoder;
+  throw new Error(`PUFF_VIDEO_ENCODER=${value} is not one of ${H264_ENCODERS.join(', ')} (or nvenc, qsv, amf, x264, cpu).`);
+}
 export type Phase = 'prepare' | 'audio' | 'video' | 'finalize';
 
 export interface RenderJob {
@@ -34,6 +59,8 @@ export interface RenderJob {
   error: string | null;
   estimateBytes: number;
   warnings: string[];
+  /** The video encoder its segments use, fixed by the first segment so a resumed job joins with -c copy. */
+  encoder?: H264Encoder | 'prores_ks';
 }
 
 export interface Segment { index: number; start: number; end: number }
@@ -69,11 +96,13 @@ export function estimateBytes(kind: RenderKind, width: number, height: number, f
 }
 
 /** One video segment's ffmpeg arguments (§11): raw RGBA on stdin, no audio. */
-export function encoderArgs(kind: RenderKind, width: number, height: number, output: string): string[] {
+export function encoderArgs(kind: RenderKind, width: number, height: number, output: string, encoder: H264Encoder = 'libx264'): string[] {
   const input = ['-hide_banner', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-framerate', '30', '-i', 'pipe:0'];
+  // the GPU encoders get the tags as options too (they don't all take them from the frames)
   if (kind === 'mp4') return [...input,
-    '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-profile:v', 'high', '-an', '-f', 'mp4', output];
+    '-vf', `scale=out_color_matrix=bt709:out_range=tv,format=${encoderPixFmt(encoder)},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`,
+    ...h264Args(encoder), ...(encoder === 'libx264' ? [] : ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']),
+    '-an', '-f', 'mp4', output];
   // the §11 command plus the MP4's conversion chain: with ffmpeg 8 the -colorspace/-color_* options
   // alone leave the stream tags "unknown", and without a matrix RGB→YUV would use BT.601
   return [...input,
