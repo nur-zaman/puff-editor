@@ -17,7 +17,7 @@ const FILES = path.resolve('work/e2e-add-avatar-files');
 const file = (name: string) => path.join(FILES, name);
 const episodeFile = (id: string) => path.join(W, 'episodes', id, 'episode.json');
 const saved = (id: string) => JSON.parse(readFileSync(episodeFile(id), 'utf8')) as Episode;
-const lanes = (page: Page, group: string) => page.locator(`[data-lane^="${group}:"]`);
+const lanes = (page: Page, group: string) => page.locator(`[data-lane^="${group}:"]:not([data-lane$=":none"])`);
 // the sample's art (1254 px square) with the fixture's Library alignment
 const ART = { width: 1254, height: 1254, anchor: [627, 1254] as [number, number], alignScale: 0.8 };
 
