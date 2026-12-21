@@ -170,3 +170,10 @@
   .episode-page { grid-template-columns: 160px minmax(0, 1fr) 236px; }
   .episode-page .inspector .field > span:first-child, .inspector dt { min-width: 70px; }
 }
+
+/* keyboard access (#77): timeline items and palette entries take the focus, with a visible ring */
+.item:focus-visible, .marker:focus-visible, .palette .chip:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 1px; z-index: 5; }
+.palette .chip[role="button"] { cursor: pointer; }
+.transport button.target { background: none; border-color: transparent; padding: 1px 4px; }
+.transport button.target:hover:not(:disabled) { border-color: #3a3a45; }
+.transport button.target:disabled { opacity: 1; }

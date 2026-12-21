@@ -101,9 +101,9 @@ test('the playhead, zoom and overview window follow the keys and the mouse', asy
   // the wheel scrolls sideways; \ fits the Episode again
   await page.keyboard.press('Backslash');
   await expect.poll(async () => Math.round((await win.boundingBox())!.width)).toBeGreaterThan(fitted - 3);
-  // Tab cycles the target Avatar
+  // ] cycles the target Avatar
   await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('target: Nur');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press('BracketRight');
   await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('target: Sam');
 });
 

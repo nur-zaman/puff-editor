@@ -50,7 +50,7 @@ export function Inspector(props: InspectorProps) {
   return <aside className="inspector" aria-label="Inspector">
     <h2>Inspector</h2>
     {selection ? <ItemFields {...props} selection={selection} /> : <p className="muted">Nothing selected.</p>}
-    <p className="muted small">Target Avatar for new items: <b>{targetId ? names[targetId] : 'none'}</b> <kbd>Tab</kbd></p>
+    <p className="muted small">Target Avatar for new items: <b>{targetId ? names[targetId] : 'none'}</b> <kbd>[</kbd> <kbd>]</kbd></p>
     {avatar && <AvatarFields {...props} avatar={avatar} />}
     <GateFields {...props} />
   </aside>;
