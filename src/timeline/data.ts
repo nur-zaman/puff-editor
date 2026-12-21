@@ -14,6 +14,8 @@ export interface EpisodeData {
   readOnly: boolean;
   /** Validation problems of episode.json (a hand-edited file); the editor shows them instead of lanes. */
   errors: string[];
+  /** episode.autosave.json is newer than episode.json: the editor offers to restore it. */
+  autosaveNewer: boolean;
   characters: Record<string, CharacterDetail | null>;
   /** Per media sha256; a missing file (still being prepared) is null. */
   caches: Record<string, SpeakerCache>;
@@ -37,6 +39,14 @@ export async function loadSpeakerCache(episodeId: string, sha: string): Promise<
   return { loudness, peaks, lipsync };
 }
 
+/** The Episode's autosave (episode.autosave.json), migrated like episode.json. */
+export async function loadAutosave(id: string): Promise<Episode> {
+  const r = await fetch(`/api/episodes/${e(id)}?autosave=1`);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok || !body.episode) throw new Error(typeof body.error === 'string' ? body.error : `${r.status} ${r.statusText}`);
+  return body.episode as Episode;
+}
+
 export async function loadEpisodeData(id: string): Promise<EpisodeData> {
   const r = await fetch(`/api/episodes/${e(id)}`);
   const body = await r.json().catch(() => ({}));
@@ -45,13 +55,14 @@ export async function loadEpisodeData(id: string): Promise<EpisodeData> {
   const errors = Array.isArray(body.errors) ? body.errors.map((e: unknown) => typeof e === 'string' ? e : JSON.stringify(e)) : [];
   const readOnly = body.readOnly === true;
   // a file from a newer app or with errors is not read further: its shape may differ
-  if (readOnly || errors.length) return { id, episode, readOnly, errors, characters: {}, caches: {} };
+  const autosaveNewer = body.autosaveNewer === true;
+  if (readOnly || errors.length) return { id, episode, readOnly, errors, autosaveNewer, characters: {}, caches: {} };
   const characterIds = [...new Set(episode.avatars.map(a => a.characterId))];
   const characters = Object.fromEntries(await Promise.all(characterIds.map(async c =>
     [c, await getJson<CharacterDetail>(`/api/library/${e(c)}`).catch(() => null)] as const)));
   const shas = [...new Set(episode.avatars.map(a => episode.media[a.speaker.media]?.sha256).filter((s): s is string => !!s))];
   const caches = Object.fromEntries(await Promise.all(shas.map(async sha => [sha, await loadSpeakerCache(id, sha)] as const)));
-  return { id, episode, readOnly, errors, characters, caches };
+  return { id, episode, readOnly, errors, autosaveNewer, characters, caches };
 }
 
 /** Reloads one Character (a Pose built or rebuilt while the page is open). */

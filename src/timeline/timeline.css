@@ -75,3 +75,40 @@
 .inspector dt { color: var(--muted); min-width: 86px; }
 .inspector dd { margin: 0; }
 .inspector kbd { border: 1px solid #444; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+
+/* editing (#34) */
+.episode-bar .spacer { flex: 1; }
+.save-status { color: var(--muted); font-size: 12px; }
+.save-status.error { color: #ffb3bb; }
+.episode-page button.primary { background: #3d5bd9; border-color: #4f6cf0; }
+.episode-page button.danger { border-color: #7a3a42; color: #ffc2c8; margin-top: 8px; }
+.episode-page button.on { background: #3d5bd9; }
+.episode-page .badge { background: #2f2f3a; border-radius: 3px; padding: 1px 6px; font-size: 12px; }
+.banner { position: fixed; top: 38px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 10px; align-items: center; background: #3a2f12; color: #ffe2a8; border: 1px solid #6a5420; border-radius: 6px; padding: 6px 12px; }
+.hint { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 30; background: #2b2b35; border: 1px solid #4a4a58; border-radius: 6px; padding: 6px 14px; color: var(--text); }
+.context-menu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 190px; background: #26262e; border: 1px solid #45454f; border-radius: 6px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.context-menu button { text-align: left; border: none !important; background: none !important; padding: 5px 9px !important; border-radius: 4px !important; }
+.context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: #34344a !important; }
+.item .edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 1; }
+.item .edge.start { left: 0; }
+.item .edge.end { right: 0; }
+.marker { touch-action: none; }
+.item { touch-action: none; }
+.palette .chip[draggable="true"] { cursor: grab; }
+.ruler .io-range { position: absolute; top: 0; bottom: 0; background: rgba(122, 167, 255, 0.18); pointer-events: none; }
+.ruler .io-mark { position: absolute; bottom: 0; font: 600 10px ui-monospace, monospace; color: #9db8ff; transform: translateX(-50%); pointer-events: none; }
+.inspector h3 { font-size: 12px; margin: 14px 0 6px; color: #cfd0dc; }
+.inspector .field { display: flex; align-items: center; gap: 6px; margin: 4px 0; flex-wrap: wrap; }
+.inspector .field > span:first-child { color: var(--muted); min-width: 86px; }
+.inspector .field input[type="number"] { width: 76px; background: #17171c; color: var(--text); border: 1px solid #3a3a45; border-radius: 3px; padding: 1px 4px; }
+.inspector .field select { background: #17171c; color: var(--text); border: 1px solid #3a3a45; border-radius: 3px; }
+.inspector .field.slider input { width: 110px; }
+.inspector .toggle { display: block; margin: 4px 0; }
+.inspector details summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
+.item .shape { position: absolute; inset: 0; z-index: -1; }
+.item.expression { isolation: isolate; background: transparent; }
+.item.expression.selected { outline-offset: 0; }
+/* the rig editor's global style.css also styles .inspector and .badge */
+.episode-page .inspector { min-height: 0; max-height: none; padding: 10px 12px; }
+.episode-page .badge { border: none; }
+.episode-page .inspector .field input[type="number"] { width: 92px; }

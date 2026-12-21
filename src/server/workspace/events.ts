@@ -47,10 +47,20 @@ export class EventHub {
     }, POSE_DEBOUNCE_MS));
   }
 
-  watchLibrary(libraryRoot: string) {
+  /**
+   * Watches the Library for Pose changes. The watch is on the Workspace root, filtered to
+   * `library/characters/`, so deleting and recreating the Library folder (or a Character's) keeps
+   * hot-reload working: on Windows a watch on a deleted folder goes silent.
+   */
+  watchLibrary(workspaceRoot: string) {
+    const prefix = ['library', 'characters'];
     try {
-      this.watcher = watch(libraryRoot, { recursive: true }, (_event, file) => { if (file) this.libraryChanged(String(file)); });
-      this.watcher.on('error', () => { /* the folder vanished: hot-reload stops, nothing else breaks */ });
+      this.watcher = watch(workspaceRoot, { recursive: true }, (_event, file) => {
+        if (!file) return;
+        const parts = String(file).split(/[\\/]/);
+        if (parts[0] === prefix[0] && parts[1] === prefix[1]) this.libraryChanged(parts.slice(2).join('/'));
+      });
+      this.watcher.on('error', () => { /* the Workspace vanished: hot-reload stops, nothing else breaks */ });
     } catch { this.watcher = null; }
   }
 

@@ -42,7 +42,7 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     void media.prepare(store.episodeDir(id), entries).then(errors => { for (const error of errors) events.send('media-error', { episodeId: id, error }); });
   };
   const swept = new Set<string>();
-  const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.library); });
+  const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.root); });
 
   async function body(req: IncomingMessage, limit = 32 * 1024 * 1024): Promise<Record<string, unknown>> {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new StoreError(400, 'Send application/json.');

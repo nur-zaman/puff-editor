@@ -1,0 +1,288 @@
+import { expect, test, type Page } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { isolatedPort } from '../playwright.config';
+import { LENGTH, seedEpisode, W } from './episode-fixture';
+
+// Runs against the second dev server, whose Workspace is work/e2e-workspace (git-ignored).
+const base = `http://127.0.0.1:${isolatedPort}`;
+const ID = 'te-demo';
+const saved = () => JSON.parse(readFileSync(path.join(W, 'episodes', ID, 'episode.json'), 'utf8'));
+const autosaveFile = () => path.join(W, 'episodes', ID, 'episode.autosave.json');
+const lane = (page: Page, key: string) => page.locator(`[data-lane="${key}"] .lane`);
+const items = (page: Page, key: string, testId: string) => page.locator(`[data-lane="${key}"] [data-testid="${testId}"]`);
+/** Page x of a frame in the fitted view. */
+async function xOf(page: Page, frame: number) {
+  const b = (await lane(page, 'motions:host').boundingBox())!;
+  return b.x + frame * b.width / (LENGTH * 1.02);
+}
+async function yOf(page: Page, key: string) { const b = (await lane(page, key).boundingBox())!; return b.y + b.height / 2; }
+async function open(page: Page, loudDb = -20) {
+  seedEpisode(ID, loudDb);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`${base}/episode/${ID}`);
+  // the previous test's closed tab may still hold the Episode lock until it lapses: take over
+  const banner = page.getByTestId('episode-lock'), chip = page.getByTestId('palette-item').first();
+  await expect(banner.or(chip.and(page.locator('[draggable="true"]')))).toBeVisible();
+  if (await banner.isVisible()) await banner.getByRole('button', { name: 'Open in this tab; take over' }).click();
+  // editable once the Episode lock is held
+  await expect(chip).toHaveAttribute('draggable', 'true');
+}
+async function playheadTo(page: Page, frame: number) {
+  await page.keyboard.press('Home');
+  for (let i = 0; i < Math.floor(frame / 30); i++) await page.keyboard.press('Shift+ArrowRight');
+  for (let i = 0; i < frame % 30; i++) await page.keyboard.press('ArrowRight');
+}
+async function drag(page: Page, from: { x: number; y: number }, toX: number, alt = false) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  if (alt) await page.keyboard.down('Alt');
+  await page.mouse.move((from.x + toX) / 2, from.y, { steps: 4 });
+  await page.mouse.move(toX, from.y, { steps: 4 });
+  await page.mouse.up();
+  if (alt) await page.keyboard.up('Alt');
+}
+const centerOf = async (page: Page, locator: ReturnType<Page['locator']>) => { const b = (await locator.boundingBox())!; return { x: b.x + Math.min(8, b.width / 2), y: b.y + b.height / 2 }; };
+/** Drags an item by a number of frames of the fitted view. */
+async function dragBy(page: Page, locator: ReturnType<Page['locator']>, frames: number, alt = false) {
+  const from = await centerOf(page, locator);
+  await drag(page, from, from.x + (await xOf(page, frames)) - (await xOf(page, 0)), alt);
+}
+
+test('adds items by palette drop, double-click, shortcut and right-click menu; a wrong lane is refused with a hint', async ({ page }) => {
+  await open(page);
+  const palette = page.getByRole('complementary', { name: 'Palette' });
+  // palette drop onto the matching lane
+  await palette.getByText('greet', { exact: true }).dragTo(lane(page, 'motions:guest'), { targetPosition: { x: 400, y: 8 } });
+  await expect(items(page, 'motions:guest', 'motion')).toHaveText(['◆tilt', '◆greet']);
+  // the wrong lane, or another Avatar's Pose, is refused with a hint
+  await palette.getByText('smile', { exact: true }).dragTo(lane(page, 'motions:host'), { targetPosition: { x: 300, y: 8 } });
+  await expect(page.getByTestId('hint')).toHaveText('Expressions go on the Expressions lane.');
+  await palette.locator('div', { hasText: 'Poses · Sam' }).getByText('Leaning', { exact: true }).dragTo(lane(page, 'pose:host'), { targetPosition: { x: 300, y: 8 } });
+  await expect(page.getByTestId('hint')).toContainText('That Pose belongs to Sam');
+  await palette.locator('div', { hasText: 'Poses · Sam' }).getByText('Leaning', { exact: true }).dragTo(lane(page, 'pose:guest'), { targetPosition: { x: 200, y: 8 } });
+  await expect(items(page, 'pose:guest', 'pose-switch').first()).toContainText('Leaning');
+  // double-click a lane: a 2 s Mute-mouth range
+  await page.mouse.dblclick(await xOf(page, 300), await yOf(page, 'mute:guest'));
+  await expect(items(page, 'mute:guest', 'mute')).toHaveCount(1);
+  await expect(page.getByRole('spinbutton', { name: 'End' })).toHaveValue(String(Number(await page.getByRole('spinbutton', { name: 'Start' }).inputValue()) + 60));
+  // right-click a lane: the add menu at the cursor
+  await page.mouse.click(await xOf(page, 100), await yOf(page, 'expressions:guest'), { button: 'right' });
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await page.screenshot({ path: 'work/e2e-timeline-menu.png' });
+  await page.getByRole('menuitem', { name: 'Expression range' }).click();
+  await expect(items(page, 'expressions:guest', 'expression')).toHaveCount(2);
+  await page.mouse.click(await xOf(page, 1000), await yOf(page, 'overlays:0'), { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Overlay' }).click();
+  await expect(items(page, 'overlays:0', 'overlay')).toHaveCount(2);
+  // keyboard: M and P at the playhead for the target Avatar (Nur)
+  await playheadTo(page, 1710);
+  await page.keyboard.press('m');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(3);
+  await page.keyboard.press('p');
+  await expect(items(page, 'pose:host', 'pose-switch').last()).toHaveText('⤳ 15 f → Leaning');
+  // each add is one undo step
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'pose:host', 'pose-switch')).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(2);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(3);
+});
+
+test('drag moves and resizes as one undo step, snapping to the playhead; Alt bypasses; Mute-mouth merges on release', async ({ page }) => {
+  await open(page);
+  await playheadTo(page, 150);
+  const nod = items(page, 'motions:host', 'motion').first();
+  const at = page.getByRole('spinbutton', { name: 'At' });
+  // within 6 px of the playhead: snaps onto it
+  await dragBy(page, nod, 63);              // 90 → 153, 3 frames (under 6 px) from the playhead
+  await expect(at).toHaveValue('150');
+  await page.keyboard.press('Control+z');
+  await expect(at).toHaveValue('90');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(at).toHaveValue('150');
+  // Alt: no snapping
+  await dragBy(page, nod, 8, true);          // 150 → 158: within 6 px of the playhead, but Alt holds it off
+  expect(Math.abs(Number(await at.inputValue()) - 158)).toBeLessThanOrEqual(2);
+  expect(Number(await at.inputValue())).not.toBe(150);
+  // resize an Expression's end edge
+  const smile = items(page, 'expressions:host', 'expression');
+  const edge = smile.locator('.edge.end');
+  const eb = (await edge.boundingBox())!;
+  await drag(page, { x: eb.x + eb.width / 2, y: eb.y + eb.height / 2 }, eb.x + eb.width / 2 + (await xOf(page, 60)) - (await xOf(page, 0)));   // 500 → 560
+  expect(Math.abs(Number(await page.getByRole('spinbutton', { name: 'End' }).inputValue()) - 560)).toBeLessThanOrEqual(2);
+  await expect(page.getByRole('spinbutton', { name: 'Start' })).toHaveValue('200');
+  // a Mute-mouth range dragged onto another merges with it on release
+  await page.mouse.dblclick(await xOf(page, 300), await yOf(page, 'mute:host'));
+  await expect(items(page, 'mute:host', 'mute')).toHaveCount(2);
+  await dragBy(page, items(page, 'mute:host', 'mute').first(), 320);   // 300–360 → 620–680, over 650–800
+  await expect(items(page, 'mute:host', 'mute')).toHaveCount(1);
+  await expect(page.getByRole('spinbutton', { name: 'End' })).toHaveValue('800');
+});
+
+test('the §8 shortcuts: marks, ranges from I→O, retype, split, delete, transport, loop', async ({ page }) => {
+  await open(page);
+  await playheadTo(page, 60); await page.keyboard.press('i');
+  await playheadTo(page, 120); await page.keyboard.press('o');
+  await expect(page.getByTestId('marks')).toHaveText('in 00:02:00 · out 00:04:00');
+  await expect(page.getByTestId('io-range')).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(page.getByRole('spinbutton', { name: 'Start' })).toHaveValue('60');
+  await expect(page.getByRole('spinbutton', { name: 'End' })).toHaveValue('120');
+  await page.keyboard.press('u');
+  await expect(items(page, 'mute:host', 'mute')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('marks')).toHaveCount(0);
+  // S splits the selected range at the playhead; Delete removes the selection
+  await items(page, 'expressions:host', 'expression').first().click();
+  await playheadTo(page, 90);
+  await page.keyboard.press('s');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(3);
+  await page.keyboard.press('Delete');
+  await expect(items(page, 'expressions:host', 'expression')).toHaveCount(2);
+  // 1–6 pick the next Motion kind and retype a selected Motion
+  await items(page, 'motions:host', 'motion').first().click();
+  await page.keyboard.press('2');
+  await expect(items(page, 'motions:host', 'motion').first()).toHaveText('◆tilt');
+  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('next Motion: tilt');
+  // Space plays, K stops, L/J shuttle
+  await page.keyboard.press('Home');
+  await page.locator('.timeline-area').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press(' ');
+  await expect(page.getByTestId('timecode')).not.toHaveText('00:00:00');
+  await page.keyboard.press('k');
+  const stopped = await page.getByTestId('timecode').textContent();
+  await page.waitForTimeout(250);
+  await expect(page.getByTestId('timecode')).toHaveText(stopped!);
+  // a seek during playback sticks: the clock carries on from the new frame
+  await page.keyboard.press('Home');
+  await page.keyboard.press(' ');
+  for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('k');
+  await expect(page.getByTestId('timecode')).toHaveText(/^00:1\d:/);
+  await page.keyboard.press('l'); await page.keyboard.press('l');
+  await expect(page.getByTestId('rate')).toHaveText('2×');
+  await page.keyboard.press('j');
+  await expect(page.getByTestId('rate')).toHaveText('◀ 1×');
+  await page.keyboard.press('k');
+  // Ctrl+L toggles the loop, and the page keeps the key from the browser
+  await page.evaluate(() => {
+    const w = window as unknown as { ctrlL: string };
+    w.ctrlL = 'none';
+    document.addEventListener('keydown', e => { if (e.ctrlKey && e.key.toLowerCase() === 'l') setTimeout(() => { w.ctrlL = String(e.defaultPrevented); }); });
+  });
+  await page.keyboard.press('Control+l');
+  await expect(page.getByRole('button', { name: 'Loop' })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { ctrlL: string }).ctrlL)).toBe('true');
+});
+
+test('inspector: item properties, Avatar settings with Re-level, and the gate as one undo step', async ({ page }) => {
+  await open(page, -26);
+  await items(page, 'motions:host', 'motion').first().click();
+  await page.getByRole('combobox', { name: 'Motion' }).selectOption('think');
+  await expect(items(page, 'motions:host', 'motion').first()).toHaveText('◆think');
+  await page.getByRole('spinbutton', { name: 'At' }).fill('200');
+  await page.getByRole('spinbutton', { name: 'At' }).press('Enter');
+  await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('200');
+  // Avatar settings
+  const avatarFields = page.getByTestId('avatar-fields');
+  await expect(avatarFields).toContainText('Avatar · Nur');
+  await avatarFields.getByLabel('Idle motions').uncheck();
+  const seed = avatarFields.getByRole('spinbutton', { name: 'Seed' });
+  await avatarFields.getByRole('button', { name: 'Reroll' }).click();
+  await expect(seed).not.toHaveValue('1');
+  const volume = avatarFields.getByRole('spinbutton', { name: 'Volume' });
+  await volume.fill('-3'); await volume.press('Enter');
+  await expect(avatarFields).toContainText('(set by hand)');
+  // Re-level: Talking frames at −26 dB → +6 dB to reach −20, and the hand-set mark is cleared
+  await avatarFields.getByRole('button', { name: 'Re-level' }).click();
+  await expect(volume).toHaveValue('6');
+  await expect(avatarFields).not.toContainText('(set by hand)');
+  // gate: a slider drag updates live and commits one undo step on release
+  const gate = page.getByTestId('gate-fields');
+  const bleed = gate.getByRole('slider', { name: 'Bleed margin' });
+  await expect(gate).toContainText('12 dB');
+  await bleed.scrollIntoViewIfNeeded();
+  const sb = (await bleed.boundingBox())!;
+  await page.mouse.move(sb.x + sb.width * 0.4, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width * 0.9, sb.y + sb.height / 2, { steps: 6 });
+  await expect(gate.locator('output').first()).not.toHaveText('12 dB');
+  await page.mouse.up();
+  const moved = await gate.locator('output').first().textContent();
+  expect(moved).not.toBe('12 dB');
+  await page.keyboard.press('Escape');
+  await page.locator('.timeline-area').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+z');
+  await expect(gate.locator('output').first()).toHaveText('12 dB');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(gate.locator('output').first()).toHaveText(moved!);
+  await items(page, 'expressions:host', 'expression').first().click();
+  await page.screenshot({ path: 'work/e2e-timeline-inspector.png' });
+  // explicit save writes everything
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  const doc = saved();
+  expect(doc.avatars[0]).toMatchObject({ idleMotions: false, speaker: { volumeDb: 6 } });
+  expect(doc.avatars[0].speaker.volumeSetByHand).toBeUndefined();
+  expect(doc.avatars[0].seed).not.toBe(1);
+  expect(doc.avatars[0].motions[0]).toMatchObject({ motion: 'think', at: 200 });
+  expect(doc.gate.bleedMarginDb).toBe(Number(moved!.split(' ')[0]));
+});
+
+test('autosave, explicit save, restoring an autosave, and a read-only second tab', async ({ page, context }) => {
+  await open(page);
+  await page.keyboard.press('m');
+  await expect(page.getByTestId('save-status')).toContainText('Unsaved changes');
+  await expect.poll(() => existsSync(autosaveFile()), { timeout: 8000 }).toBe(true);
+  await expect(page.getByTestId('save-status')).toContainText('autosaved');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  expect(existsSync(autosaveFile())).toBe(false);
+  expect(saved().avatars[0].motions).toHaveLength(3);
+  // an unsaved change survives in the autosave; reopening offers it
+  await playheadTo(page, 400);
+  await page.keyboard.press('m');
+  await expect.poll(() => existsSync(autosaveFile()), { timeout: 8000 }).toBe(true);
+  page.on('dialog', d => void d.accept());
+  await page.reload();
+  await expect(page.getByTestId('autosave-offer')).toBeVisible();
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Restore it' }).click();
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(4);
+  await expect(page.getByTestId('save-status')).toContainText('Unsaved changes');
+  // a second tab is read-only
+  const other = await context.newPage();
+  await other.goto(`${base}/episode/${ID}`);
+  await expect(other.getByTestId('episode-lock')).toBeVisible();
+  await expect(other.getByTestId('palette-item').first()).toHaveAttribute('draggable', 'false');
+  await other.keyboard.press('m');
+  await expect(other.getByTestId('hint')).toHaveText('This tab is read-only.');
+  await expect(other.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  // taking over: the first tab turns read-only, and its undo no longer changes the Episode
+  await other.getByRole('button', { name: 'Open in this tab; take over' }).click();
+  await expect(other.getByTestId('palette-item').first()).toHaveAttribute('draggable', 'true');
+  await expect(page.getByTestId('episode-lock')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await page.keyboard.press('Control+z');
+  await expect(items(page, 'motions:host', 'motion')).toHaveCount(4);
+});
+
+test('a save right after an autosave starts leaves no autosave behind', async ({ page }) => {
+  await open(page);
+  // hold the autosave request in flight, then save while it is pending
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  let autosaveStarted = false;
+  await page.route('**/api/episodes/*/autosave', async route => { autosaveStarted = true; await held; await route.continue(); });
+  await page.keyboard.press('m');
+  await expect.poll(() => autosaveStarted, { timeout: 8000 }).toBe(true);
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(300);
+  release();
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await page.waitForTimeout(500);
+  expect(existsSync(autosaveFile())).toBe(false);
+  expect(saved().avatars[0].motions).toHaveLength(3);
+});
