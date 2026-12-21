@@ -5,7 +5,7 @@ test('renders the data-driven engine without browser errors', async ({ page }) =
   test.skip(!samplePresent, sampleSkipReason);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'docs/screenshots/shell.png' });

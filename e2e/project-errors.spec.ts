@@ -20,7 +20,7 @@ for (const language of ['en', 'ja', 'zh'] as const) {
       const sample = (await response.json()).filter((entry: { name: string }) => entry.name === 'sample-miko-qipao');
       await route.fulfill({ json: [...sample, { name: 'locked-project', relativePath: 'projects/locked-project', readOnly: false, error: { code: 'EACCES', path: 'projects/locked-project/rig.json' } }] });
     });
-    await page.goto('/');
+    await page.goto('/rig');
     await page.locator('.open-menu > summary').click();
     const blocked = page.getByTestId('project-locked-project');
     await expect(blocked).toBeDisabled();
@@ -62,7 +62,7 @@ for (const language of ['en', 'ja', 'zh'] as const) {
         } };
       } });
     }, language);
-    await page.goto('/');
+    await page.goto('/rig');
     const alert = page.locator('p.error[role="alert"]');
     for (let attempt = 0; attempt < 3; attempt++) {
       await page.locator('.open-menu > summary').click();

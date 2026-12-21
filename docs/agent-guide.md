@@ -187,7 +187,7 @@ mask, and cuts accepted variants into `built/sprites/`. Render the poses again (
 ## Step 7 — Hand over
 
 Tell the person:
-- how to open the project: `npm run dev`, then **Open project** and
+- how to open the project: `npm run dev`, open http://127.0.0.1:5173/rig, then **Open project** and
   choose `projects/<name>` from the list or browse for its folder;
 - which parts you are least sure about and should be checked first;
 - what the rig cannot represent in this image;

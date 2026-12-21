@@ -5,7 +5,7 @@ test('missing sample images show an empty workspace with project opening control
     if (new URL(route.request().url()).pathname.endsWith('.png')) return route.fulfill({ status: 404, body: '' });
     return route.continue();
   });
-  await page.goto('/');
+  await page.goto('/rig');
   await expect(page.getByRole('heading', { name: 'Open a project', exact: true })).toBeVisible();
   await expect(page.getByText('Choose a project from Open project, or browse for its folder.')).toBeVisible();
   await expect(page.getByTestId('ask-agent-new')).toContainText('Open Codex in this repository folder');

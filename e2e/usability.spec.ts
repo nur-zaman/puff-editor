@@ -4,7 +4,7 @@ import fixture from '../samples/miko-qipao/rig.json' with { type: 'json' };
 import { dismissGuide, samplePresent, sampleSkipReason } from './sample';
 
 async function openEditor(page: Page) {
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
 }
@@ -56,7 +56,7 @@ test('language switches labels and persists across reload', async ({ page }) => 
 });
 test('first-run guide appears once, is dismissible, and can be reopened from help', async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
-  await page.goto('/');
+  await page.goto('/rig');
   await expect(page.getByTestId('first-guide')).toBeVisible();
   await page.screenshot({ path: 'docs/screenshots/ui-first-guide.png' });
   await page.getByRole('button', { name: 'Got it', exact: true }).click();

@@ -18,7 +18,7 @@ test('sample copy preserves edits and undo, protects the original and enables a 
   let copiedName = '';
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/'); await dismissGuide(page);
+    await page.goto('/rig'); await dismissGuide(page);
     const field = await editHead(page), banner = page.getByTestId('stale-banner');
     await expect(banner).toContainText('The sample is read-only');
     await expect(banner.getByRole('button', { name: 'Save and rebuild layers', exact: true })).toHaveCount(0);
@@ -58,7 +58,7 @@ test('a picked folder can reopen a matching listed project without discarding ed
   try {
     await cp(resolve('samples/miko-qipao'), directory, { recursive: true });
     const original = await readFile(join(directory, 'rig.json'));
-    await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('/'); await dismissGuide(page);
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.goto('/rig'); await dismissGuide(page);
     await page.getByLabel('Open project folder files', { exact: true }).setInputFiles(directory);
     const field = await editHead(page), banner = page.getByTestId('stale-banner');
     await expect(banner).toContainText('This project is available in the project list.');
@@ -79,7 +79,7 @@ test('a picked folder can reopen a matching listed project without discarding ed
 test('unmatched picked folders retain a short manual instruction and explain why rebuild is unavailable', async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
   await page.route('**/__studio/projects', route => route.fulfill({ contentType: 'application/json', body: '[]' }));
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.getByLabel('Open project folder files', { exact: true }).setInputFiles(resolve('samples/miko-qipao'));
   await editHead(page); const banner = page.getByTestId('stale-banner');
   await expect(banner).toContainText('browser cannot identify this folder'); await expect(banner).toContainText('run build-layers');

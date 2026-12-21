@@ -22,7 +22,7 @@ test('strand and head drags change inspector, saved JSON and frozen preview pixe
   test.skip(!samplePresent, sampleSkipReason);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
   await page.getByRole('slider', { name: 'Turn left/right', exact: true }).focus();
@@ -86,7 +86,7 @@ test('strand and head drags change inspector, saved JSON and frozen preview pixe
 
 test('angle sliders retain the rendered pose after rebuilding and stopping a sweep', async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   const preview = page.getByTestId('preview');
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();

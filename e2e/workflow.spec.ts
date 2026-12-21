@@ -17,7 +17,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 async function open(page: Page) {
-  await page.goto('/'); await dismissGuide(page); await page.locator('.open-menu > summary').click();
+  await page.goto('/rig'); await dismissGuide(page); await page.locator('.open-menu > summary').click();
   await page.getByTestId(`project-${name}`).click();
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
   await page.getByTestId('idle-toggle').click();
@@ -117,7 +117,7 @@ test('empty workspace offers folder actions and a single prompt copy without a v
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.route('**/miko-qipao/**/*.png', route => route.fulfill({ status: 404, body: '' }));
   await page.route('**/miko-qipao/source.png', route => route.fulfill({ status: 404, body: '' }));
-  await page.goto('/'); const card = page.getByTestId('ask-agent-new'); await expect(card).toBeVisible();
+  await page.goto('/rig'); const card = page.getByTestId('ask-agent-new'); await expect(card).toBeVisible();
   await expect(card.locator('.root-path')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Copy folder path', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Open folder', exact: true })).toBeVisible();
@@ -143,7 +143,7 @@ test('eye and mouth checkboxes immediately adapt the prompt and lip fallback ope
   await expect(prompt).toContainText(name); await expect(prompt).toBeVisible();
 });
 test('the read-only sample still gives a mouth request and keeps its source protected', async ({ page }) => {
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
   await page.getByTestId('variants-panel').getByRole('checkbox', { name: 'Mouth', exact: true }).check();
   const prompt = page.getByTestId('ask-agent-variants').getByRole('textbox');

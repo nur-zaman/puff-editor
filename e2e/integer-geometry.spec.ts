@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
   await mkdir(resolve('projects'), { recursive: true });
   directory = await mkdtemp(join(resolve('projects'), 'integer-check-')); name = basename(directory);
   await cp(resolve('samples/miko-qipao'), directory, { recursive: true });
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.locator('.open-menu > summary').click(); await page.getByTestId(`project-${name}`).click();
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
 });

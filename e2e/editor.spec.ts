@@ -7,7 +7,7 @@ import fixture from '../samples/miko-qipao/rig.json' with { type: 'json' };
 
 test('dragging a head handle synchronizes the inspector', async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
   const canvas = page.getByTestId('editor');
@@ -39,7 +39,7 @@ test('dragging a head handle synchronizes the inspector', async ({ page }) => {
 
 test('opens a validated rig and rejects malformed files without replacing the project', async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
   const edited = structuredClone(fixture);
@@ -58,7 +58,7 @@ test('rebuilds from cached assets, marks cut-outs stale, and sweeps angles', asy
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith('/miko-qipao/')) assets.push(request.url());
   });
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
   const count = assets.length;
@@ -96,7 +96,7 @@ test('opens a local project folder without the installed sample', async ({ page 
     if (new URL(route.request().url()).pathname.endsWith('.png')) return route.fulfill({ status: 404, body: '' });
     return route.continue();
   });
-  await page.goto('/');
+  await page.goto('/rig');
   await dismissGuide(page);
   await expect(page.getByRole('heading', { name: 'Open a project', exact: true })).toBeVisible();
   await page.getByLabel('Open project folder files', { exact: true }).setInputFiles(fileURLToPath(new URL('../samples/miko-qipao/', import.meta.url)));
@@ -114,7 +114,7 @@ test('a newly opened project establishes its own cut-out baseline', async ({ pag
     const rig = structuredClone(fixture);
     rig.eyes[0].opening[0][0] += 1;
     await writeFile(join(directory, 'rig.json'), JSON.stringify(rig));
-    await page.goto('/');
+    await page.goto('/rig');
     await dismissGuide(page);
     const folder = page.getByLabel('Open project folder files', { exact: true });
     await folder.setInputFiles(directory);
