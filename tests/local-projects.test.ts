@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, writeFile, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -91,6 +91,20 @@ test('validates before writing and keeps exactly the preceding rig in a one-gene
   expect((await call('/__studio/projects/nova/rig', 'POST', { version: 1 })).status).toBe(400);
   expect(JSON.parse(await readFile(resolve(root, 'projects/nova/rig.json'), 'utf8'))).toEqual(second);
   expect((await call('/__studio/projects/sample-miko-qipao/rig', 'POST', first)).status).toBe(403);
+});
+
+test('a save waits out a brief hold on rig.json or its backup (Windows refuses a rename over an open file)', async () => {
+  const first = structuredClone(fixture); first.head.cx += 10;
+  for (const held of ['rig.json', 'rig.json.bak']) {
+    await writeFile(resolve(root, 'projects/nova/rig.json.bak'), '{}');
+    // a reader holding the file, as a test polling it, an editor or antivirus does
+    const handle = await open(resolve(root, 'projects/nova', held), 'r');
+    const released = new Promise(done => setTimeout(done, 120)).then(() => handle.close());
+    const saved = await call('/__studio/projects/nova/rig', 'POST', first);
+    await released;
+    expect(saved.status, held).toBe(200);
+    expect(JSON.parse(await readFile(resolve(root, 'projects/nova/rig.json'), 'utf8')).head.cx).toBe(first.head.cx);
+  }
 });
 
 test('refuses redirected rig writes and cross-origin operations, and reveals the validated folder', async () => {

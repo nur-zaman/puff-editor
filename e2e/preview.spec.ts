@@ -5,6 +5,11 @@ import { PNG } from 'pngjs';
 import { isolatedPort } from '../playwright.config';
 import { seedEpisode } from './episode-fixture';
 
+// Timed playback needs a real GPU: the default headless shell draws WebGL with SwiftShader on the
+// CPU, which can't hold 30 fps while other work runs, so "dropping frames" showed for real. The full
+// Chromium build uses the hardware GPU (it falls back to SwiftShader where there is none).
+test.use({ channel: 'chromium' });
+
 const base = `http://127.0.0.1:${isolatedPort}`;
 const ID = 'pv-demo';
 const canvas = (page: Page) => page.getByTestId('preview-canvas');
@@ -123,6 +128,9 @@ test('playback follows the AudioContext clock and schedules decoded chunks; shut
   await page.keyboard.press('o');
   await page.keyboard.press('Control+l');
   for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+ArrowLeft');
+  // the paused seeks draw asynchronously: wait for 300, or the first samples can still read an
+  // earlier seek's frame (120–240 seen) before playback draws its first frame
+  await expect.poll(() => frameShown(page)).toBe(300);
   await page.keyboard.press(' ');
   const seen = new Set<number>();
   for (let i = 0; i < 30; i++) { seen.add(await frameShown(page)); await page.waitForTimeout(100); }

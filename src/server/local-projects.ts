@@ -2,13 +2,14 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { readFile, readdir, realpath, stat, writeFile, rename, unlink, mkdir, cp, lstat, rm } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat, writeFile, unlink, mkdir, cp, lstat, rm } from 'node:fs/promises';
 import { resolve, relative, extname, sep, isAbsolute } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { validateRig } from '../rig/validate';
 import type { LocalProject, LocalProjectEntry } from '../project-types';
 import { decodeVariants, JobError, projectJob, runTool, variantState, VARIANTS, type Runner } from './project-jobs';
+import { renameRetrying } from './rename';
 
 const SAMPLE = 'sample-miko-qipao';
 const displayPath = (path: string) => path === homedir() ? '~' : path.startsWith(`${homedir()}${sep}`) ? `~${path.slice(homedir().length)}` : path;
@@ -61,9 +62,9 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
     try {
       if (await exists(target)) {
         const previous = await readFile(await checked(path, target));
-        await writeFile(backup, previous, { flag: 'wx' }); await rename(backup, `${target}.bak`);
+        await writeFile(backup, previous, { flag: 'wx' }); await renameRetrying(backup, `${target}.bak`);
       }
-      await writeFile(temporary, JSON.stringify(rig, null, 2) + '\n', { flag: 'wx' }); await rename(temporary, target);
+      await writeFile(temporary, JSON.stringify(rig, null, 2) + '\n', { flag: 'wx' }); await renameRetrying(temporary, target);
     } finally { await Promise.all([temporary, backup].map(file => unlink(file).catch(() => undefined))); }
   }
   async function requests(path: string, urlBase: string) {

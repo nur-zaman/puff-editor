@@ -1,24 +1,14 @@
 // Layout presets (spec §6): the Avatars' placements saved under a name, kept Workspace-wide in
 // <workspace>/layouts.json as { "presets": LayoutPreset[] } and shared by every Episode.
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { renameRetrying } from '../rename';
 import { join } from 'node:path';
 import { validatePreset, type LayoutPreset } from '../../scene/layout';
 import { freeId } from '../../home/format';
 import { StoreError } from './store';
 
 export const LAYOUTS_FILE = 'layouts.json';
-
-/** rename() over a file another process briefly holds (antivirus, indexer) fails on Windows: retry. */
-async function renameRetrying(from: string, to: string) {
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(from, to); return; }
-    catch (error) {
-      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      await new Promise(done => setTimeout(done, 50 * 2 ** attempt));
-    }
-  }
-}
 
 const byName = (a: LayoutPreset, b: LayoutPreset) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
 
