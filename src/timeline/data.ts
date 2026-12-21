@@ -1,13 +1,11 @@
 // What the Episode page loads (the Episode, its Characters, the speakers' caches) and what it
 // derives from them (Talking and the gated mouth per Avatar). The derivation is pure.
-import { episodeLength } from '../episode/edits';
 import type { Episode } from '../episode/types';
 import type { CharacterDetail } from '../library/api';
-import { buildMouthTrack, type MouthTrack } from '../lipsync/mouth';
-import { computeTalking } from '../lipsync/talking';
 import { cacheFile, type LipsyncCache, type LoudnessCache, type PeaksCache } from '../media/cache-files';
 
-export interface SpeakerCache { loudness: LoudnessCache | null; peaks: PeaksCache | null; lipsync: LipsyncCache | null }
+export type { SpeakerCache } from '../scene/derive';
+import type { SpeakerCache } from '../scene/derive';
 export interface EpisodeData {
   id: string;
   episode: Episode;
@@ -19,6 +17,8 @@ export interface EpisodeData {
   characters: Record<string, CharacterDetail | null>;
   /** Per media sha256; a missing file (still being prepared) is null. */
   caches: Record<string, SpeakerCache>;
+  /** Bumped per `characterId/poseId` when the Pose is rebuilt while the page is open. */
+  poseVersions?: Record<string, number>;
 }
 
 const e = encodeURIComponent;
@@ -68,15 +68,7 @@ export async function loadEpisodeData(id: string): Promise<EpisodeData> {
 /** Reloads one Character (a Pose built or rebuilt while the page is open). */
 export const loadCharacter = (id: string) => getJson<CharacterDetail>(`/api/library/${e(id)}`).catch(() => null);
 
-export interface Derived { length: number; talking: Uint8Array[]; mouths: MouthTrack[] }
-/** Talking (spec §4 gate) and the gated mouth of every Avatar, from the loaded caches. */
-export function derive(episode: Episode, caches: Record<string, SpeakerCache>): Derived {
-  const length = episodeLength(episode);
-  const cacheOf = (i: number) => caches[episode.media[episode.avatars[i].speaker.media]?.sha256 ?? ''];
-  const talking = computeTalking(episode.avatars.map((a, i) => ({ levels: cacheOf(i)?.loudness?.db ?? null, noiseFloorDb: a.speaker.noiseFloorDb })), episode.gate, length);
-  const mouths = episode.avatars.map((a, i) => buildMouthTrack(cacheOf(i)?.lipsync?.mouthCues ?? null, talking[i], a.muteMouth, length));
-  return { length, talking, mouths };
-}
+export { derive, type Derived } from '../scene/derive';
 
 /** Display name of each Avatar: its Character's name, numbered when two share one. */
 export function avatarNames(episode: Episode, characters: Record<string, CharacterDetail | null>): Record<string, string> {

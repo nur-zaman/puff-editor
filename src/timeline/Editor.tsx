@@ -7,6 +7,7 @@ import { resolvePoses } from '../avatar/poses';
 import { EpisodeHistory } from '../episode/history';
 import type { Episode } from '../episode/types';
 import { FPS } from '../episode/types';
+import { usePreview } from '../preview/usePreview';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -118,13 +119,17 @@ export function Editor({ data }: { data: EpisodeData }) {
     return () => observer.disconnect();
   }, [main]);
   useEffect(() => { setViewRaw(v => fitted ? fitView(length, width) : clampView({ ...v, width }, length)); }, [width, length, fitted]);
-  const clock = useRef({ position: 0, last: 0 });
-  /** Moves the playhead; during playback the clock carries on from there. */
+  // ---- preview and its audio clock (spec §9) ----
+  const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
+  const { preview: player, audio, status: previewStatus } = usePreview(canvas, data, episode);
+  /** The playing rate, for seeks made during playback. */
+  const playing = useRef(0);
+  /** Moves the playhead; during playback the clock (and the audio) carry on from there. */
   const seek = useCallback((f: number) => {
     const to = Math.max(0, Math.min(length, Math.round(f)));
-    clock.current.position = to;
+    if (playing.current && audio) audio.start(to, playing.current);
     setPlayhead(to);
-  }, [length]);
+  }, [length, audio]);
   useEffect(() => {
     setViewRaw(v => {
       const span = v.width / v.pxPerFrame;
@@ -138,31 +143,41 @@ export function Editor({ data }: { data: EpisodeData }) {
     return resolvePoses(a.initialPoseId, a.poseSwitches, usableIn(a.characterId), character?.poses.map(p => p.id) ?? []).switches;
   }), [episode, length, data.characters, usableIn]);
 
-  // ---- transport: a frame clock (the preview and audio join it in #35) ----
+  // ---- transport: the AudioContext is the master clock; the rAF loop steps every tick up to it ----
   const [rate, setRate] = useState(0);
   useEffect(() => {
-    if (!rate) return;
-    clock.current = { position: playhead, last: performance.now() };
+    playing.current = rate;
+    if (!rate || !audio) return;
+    audio.start(playhead, rate);
     let raf = 0;
-    const tick = (now: number) => {
-      const c = clock.current;
-      // a rAF timestamp can precede the performance.now() taken at start: never step backwards
-      let next = c.position + rate * Math.max(0, now - c.last) / 1000 * FPS;
-      c.last = now;
+    const tick = () => {
+      let next = audio.frame();
       const lo = loop && marks.in !== null && marks.out !== null && marks.out > marks.in ? marks.in : 0;
       const hi = loop && marks.in !== null && marks.out !== null && marks.out > marks.in ? marks.out : length;
       if (next >= hi || next < lo) {
-        if (loop) next = rate > 0 ? lo : hi;
+        if (loop) { next = rate > 0 ? lo : hi - 1; audio.start(next, rate); }
         else { setRate(0); next = Math.max(0, Math.min(length, next)); }
       }
-      c.position = next;
-      setPlayhead(Math.round(next));
+      const f = Math.max(0, Math.min(length, Math.floor(next)));
+      player?.advance(f, rate);
+      // for checks: the clock's source and the audio chunks scheduled since the start
+      if (canvas) { canvas.dataset.audio = audio.ctx.state; canvas.dataset.scheduled = String(audio.scheduled); }
+      setPlayhead(f);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    // after playback the paused frame is shown without a grain (shownAt restarts)
+    return () => { cancelAnimationFrame(raf); audio.stop(); player?.stopped(); shownAt.current = -1; };
     // the clock restarts only when the rate, loop or marks change, not on its own playhead updates
-  }, [rate, loop, marks.in, marks.out, length]);
+  }, [rate, loop, marks.in, marks.out, length, audio, player, canvas]);
+  // paused: the exact frame (restore a checkpoint, step forward), and a grain of audio on a move
+  const shownAt = useRef(-1);
+  useEffect(() => {
+    if (rate || !player) return;
+    void player.showWhenReady(playhead);
+    if (shownAt.current >= 0 && shownAt.current !== playhead) void audio?.grain(playhead);
+    shownAt.current = playhead;
+  }, [player, audio, playhead, rate]);
   const shuttle = (dir: 1 | -1) => setRate(r => {
     if (Math.sign(r) !== dir) return dir;
     const i = SHUTTLE.indexOf(Math.abs(r));
@@ -400,7 +415,11 @@ export function Editor({ data }: { data: EpisodeData }) {
     <Palette episode={episode} data={data} names={names} editable={editable} />
     <section className="preview-area" aria-label="Preview">
       <div className="stage" style={{ aspectRatio: `${episode.width} / ${episode.height}` }} data-testid="stage">
+        <canvas ref={setCanvas} className="preview-canvas" data-testid="preview-canvas" />
         <span className="stage-time">{timecode(playhead)}</span>
+        {previewStatus.simulating && <span className="stage-hint" data-testid="simulating">Simulating…</span>}
+        {previewStatus.dropping && <span className="stage-hint warn" data-testid="dropping">dropping frames</span>}
+        {previewStatus.error && <p className="stage-error" role="alert">{previewStatus.error}</p>}
       </div>
     </section>
     <div className="transport" role="toolbar" aria-label="Transport">

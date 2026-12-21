@@ -33,6 +33,22 @@ function writeCaches(dir: string, sha: keyof typeof TALK, frames: number, loudDb
   json(path.join(dir, cacheFile(sha, 'lipsync')), { rhubarb: '1.14.0', duration: frames / 30, mouthCues });
 }
 
+/** A 16 kHz mono 16-bit WAV: a tone while the speaker talks (who talks when: TALK), else near silence. */
+export function writeWav(file: string, sha: keyof typeof TALK, frames: number, hz: number) {
+  const rate = 16000, n = Math.round(frames / 30 * rate);
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVE', 8);
+  buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const on = talks(sha, Math.floor(i / rate * 30));
+    buf.writeInt16LE(Math.round((on ? 0.3 : 0.001) * 32767 * Math.sin(2 * Math.PI * hz * i / rate)), 44 + i * 2);
+  }
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, buf);
+}
+
 export const avatar = (id: string, characterId: string, media: string, o: Partial<Avatar>): Avatar => ({ id, characterId, initialPoseId: 'standing', seed: 1, idleMotions: true, listeningReactions: true,
   speaker: { media, volumeDb: 0 }, layout: { x: 640, y: 1080, scale: 1, flip: false }, motions: [], expressions: [], poseSwitches: [], muteMouth: [], ...o });
 
@@ -41,7 +57,8 @@ export function seedEpisode(episodeId = 'tl-demo', loudDb = -20): Episode {
     const C = path.join(W, 'library/characters', id);
     rmSync(C, { recursive: true, force: true });
     for (const pose of ['standing', 'leaning']) for (const f of ['rig.json', 'built']) cpSync(path.join(sample, f), path.join(C, 'poses', pose, f), { recursive: true });
-    json(path.join(C, 'character.json'), { name, poses: [{ id: 'standing', name: 'Standing', align: { anchor: [0, 0], scale: 1 } }, { id: 'leaning', name: 'Leaning', align: { anchor: [0, 0], scale: 1 } }] });
+    // anchored at the bottom centre of the 1254 px square art, so Layout (640, 1080) stands it on the frame's bottom
+    json(path.join(C, 'character.json'), { name, poses: [{ id: 'standing', name: 'Standing', align: { anchor: [627, 1254], scale: 0.8 } }, { id: 'leaning', name: 'Leaning', align: { anchor: [560, 1254], scale: 0.8 } }] });
   }
   const dir = path.join(W, 'episodes', episodeId);
   rmSync(dir, { recursive: true, force: true });
@@ -60,6 +77,7 @@ export function seedEpisode(episodeId = 'tl-demo', loudDb = -20): Episode {
       muteMouth: [{ id: 'r1', start: 650, end: 800 }],
     }),
     avatar('guest', 'tl-sam', 'a2', {
+      layout: { x: 1300, y: 1080, scale: 1, flip: true },
       motions: [{ id: 'm3', at: 400, motion: 'tilt' }],
       expressions: [{ id: 'x2', start: 1000, end: 1300, expr: 'surprise', fadeInFrames: 30, fadeOutFrames: 30, intensity: 1 }],
       poseSwitches: [{ id: 's3', at: 900, poseId: 'ghost', transition: 'cut', fadeFrames: 0 }],
@@ -71,6 +89,8 @@ export function seedEpisode(episodeId = 'tl-demo', loudDb = -20): Episode {
   json(path.join(dir, 'episode.json'), ep);
   writeCaches(dir, 'aaaa', LENGTH, loudDb);
   writeCaches(dir, 'bbbb', 1700, loudDb);
+  writeWav(path.join(dir, 'media/nur.wav'), 'aaaa', LENGTH, 220);
+  writeWav(path.join(dir, 'media/sam.wav'), 'bbbb', 1700, 330);
   return ep;
 }
 
