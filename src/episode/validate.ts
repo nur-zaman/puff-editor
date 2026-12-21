@@ -96,15 +96,17 @@ export function validateEpisode(value: unknown): string[] {
     if (r.placement !== 'cutaway') { const b = r.box; check(isObj(b) && ['x', 'y', 'w', 'h'].every(k => isNum(b[k])) && (b.w as number) > 0 && (b.h as number) > 0, `${p}.box`, 'needs x, y, w > 0, h > 0'); }
   }));
   else check(false, 'overlays', 'must be an array of lanes');
-  // ids are unique within the file
-  const seen = new Set<string>(Object.keys(media));
-  const ids = (list: unknown, path: string) => { if (Array.isArray(list)) for (const item of list) if (isObj(item) && isStr(item.id)) {
-    check(!seen.has(item.id as string), path, `duplicate id ${item.id as string}`); seen.add(item.id as string);
-  } };
+  // ids are unique within the file, media keys included; a clash names what already uses the id
+  const owners = new Map<string, string>(Object.keys(media).map(k => [k, `media "${k}"`]));
+  const ids = (list: unknown, path: string) => { if (Array.isArray(list)) list.forEach((item, i) => { if (isObj(item) && isStr(item.id)) {
+    const id = item.id as string, owner = owners.get(id);
+    check(owner === undefined, `${path}[${i}].id`, `"${id}" is already used by ${owner}`);
+    if (owner === undefined) owners.set(id, `${path}[${i}]`);
+  } }); };
   ids(avatars, 'avatars');
-  for (const a of avatars) if (isObj(a)) for (const k of ['motions', 'expressions', 'poseSwitches', 'muteMouth']) ids(a[k], 'avatars');
+  avatars.forEach((a, i) => { if (isObj(a)) for (const k of ['motions', 'expressions', 'poseSwitches', 'muteMouth']) ids(a[k], `avatars[${i}].${k}`); });
   ids(e.background, 'background');
-  if (Array.isArray(e.overlays)) for (const lane of e.overlays) ids(lane, 'overlays');
+  if (Array.isArray(e.overlays)) e.overlays.forEach((lane, i) => ids(lane, `overlays[${i}]`));
   return errors;
 }
 
