@@ -310,7 +310,7 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
 - **Pose lane:** tints each held Pose, draws crossfades as gradients and marks switches with "→ Pose, cut" or "⤳ N f".
 - **Expression ranges** show their fades.
 - **Automatic Motions** (idle one-shots and listening nods from the behavior plan, §5) show on each Avatar's Motions lane as faint dashed spans, read-only: they aren't items, can't be selected and aren't listed anywhere else (#66). They move when the seed, Idle motions, Listening reactions, Talking or a nearby manual Motion or Pose switch changes. The Inspector notes when each kind plays.
-- **Overlay boxes** are moved and resized by dragging in the preview.
+- **Overlay boxes** are moved and resized by dragging in the preview. A box drawn behind the Avatars is grabbed only where no Avatar covers it, unless its clip is selected: the selected Overlay's box and handle take the pointer before any Avatar (#106).
 
 ### Interactions
 - **Adding items:**

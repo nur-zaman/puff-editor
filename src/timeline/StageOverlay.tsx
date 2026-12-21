@@ -1,6 +1,7 @@
 // Layout editing in the preview (spec §8): drag an Avatar to move it, its corner to scale it, ⇋ to
 // flip it; drag an Overlay box to move it and its corner to resize it. While dragging only the
-// drawing changes; releasing commits one undo step.
+// drawing changes; releasing commits one undo step. The selected Overlay's box takes the pointer
+// before any Avatar, even one drawn behind the Avatars (#106).
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { updateAvatar } from '../episode/edits';
 import type { Box, Episode, OverlayClip } from '../episode/types';
@@ -21,9 +22,11 @@ function updateBox(e: Episode, clipId: string, change: (b: Box) => Box): Episode
   return { ...e, overlays: e.overlays.map(lane => lane.map(c => c.id === clipId && c.box ? { ...c, box: change(c.box) } : c)) };
 }
 
-export function StageOverlay({ episode, player, frame, editable, target, onTarget, commit, names = {} }: {
+export function StageOverlay({ episode, player, frame, editable, target, onTarget, commit, names = {}, selectedClip = null }: {
   episode: Episode; player: Preview | null; frame: number; editable: boolean; target: number;
   onTarget: (index: number) => void; commit: (next: Episode) => void;
+  /** The selected Overlay clip's id: its box is drawn above the Avatars' handles, whatever its placement */
+  selectedClip?: string | null;
   /** Avatar display names by id, for the handles' accessible names */
   names?: Record<string, string>;
 }) {
@@ -97,7 +100,7 @@ export function StageOverlay({ episode, player, frame, editable, target, onTarge
         </>}
       </div>;
     })}
-    {boxes.map(c => <div key={c.id} className={`layout-box${c.placement === 'behind' ? ' behind' : ''}`} style={pct(c.box, shown)} data-testid="layout-box" data-clip={c.id}
+    {boxes.map(c => <div key={c.id} className={`layout-box${c.placement === 'behind' ? ' behind' : ''}${c.id === selectedClip ? ' selected' : ''}`} style={pct(c.box, shown)} data-testid="layout-box" data-clip={c.id}
       onPointerDown={e => begin(e, { kind: 'box', clipId: c.id })} {...handlers}>
       <span className="layout-handle" data-testid="layout-resize" aria-label="Resize overlay"
         onPointerDown={e => begin(e, { kind: 'resize', clipId: c.id })} {...handlers} />
