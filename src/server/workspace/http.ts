@@ -12,6 +12,7 @@ import { episodeLength } from '../../episode/edits';
 import { validateEpisode } from '../../episode/validate';
 import { RenderQueue } from '../render/queue';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
+import { ToolError } from '../media/tools';
 import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
@@ -239,7 +240,12 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         const errors = await media.prepare(store.episodeDir(p[0]), entries);
         json(200, { status: await media.status(store.episodeDir(p[0]), entries), errors }); return true;
       }
-      if ((p = route('POST', 'episodes/:/cache-status'))) { await store.openEpisode(p[0]); json(200, { status: await media.status(store.episodeDir(p[0]), mediaOf(await body(req))) }); return true; }
+      if ((p = route('POST', 'episodes/:/cache-status'))) {
+        await store.openEpisode(p[0]);
+        const entries = mediaOf(await body(req)), dir = store.episodeDir(p[0]);
+        // errors say why a cache is still missing (a missing tool, a failed build), so the editor can show it
+        json(200, { status: await media.status(dir, entries), errors: media.errors(dir, entries) }); return true;
+      }
       if ((p = route('DELETE', 'episodes/:/cache/lipsync'))) { requireLock(p[0]); await media.clearLipsync(store.episodeDir(p[0])); json(200, { cleared: true }); return true; }
       if ((p = route('PUT', 'episodes/:')) || (p = route('PUT', 'episodes/:/autosave'))) {
         const autosave = parts.length === 3;
@@ -297,9 +303,13 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
 
       throw new StoreError(404, 'Not found.');
     } catch (error) {
-      if (res.headersSent) { res.end(); return true; }
+      // a client that went away (a closed tab, a cancelled image load) is not an error worth logging
+      if (res.headersSent) { if (!(error instanceof StoreError) && !res.destroyed) console.error(`[workspace] ${req.method} ${url.pathname} failed mid-response:`, error); res.end(); return true; }
       if (error instanceof StoreError) json(error.status, { error: error.message, ...(error.detail ? { detail: error.detail } : {}) });
-      else json(500, { error: 'Workspace operation failed.' });
+      // a tool's message names what failed (a missing ffmpeg, its exit status), so it is passed on
+      else if (error instanceof ToolError) { console.error(`[workspace] ${req.method} ${url.pathname}: ${error.message}`); json(500, { error: error.message }); }
+      // anything else is a bug: the client gets a generic message, the server log the stack
+      else { console.error(`[workspace] ${req.method} ${url.pathname} failed:`, error); json(500, { error: 'Workspace operation failed.' }); }
       return true;
     }
   }

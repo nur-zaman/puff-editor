@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Episode } from '../../episode/types';
 import { renderAlphaAudio, renderMasterAudio } from '../audio/mix';
 import type { MediaPipeline } from '../media/pipeline';
-import { tools } from '../media/tools';
+import { startError, tools } from '../media/tools';
 import { StoreError, type WorkspaceStore } from '../workspace/store';
 import { audioFile, encoderArgs, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
 
@@ -206,7 +206,7 @@ export class RenderQueue {
     child.stderr.on('data', (c: Buffer) => { writing.stderr = (writing.stderr + c.toString('utf8')).slice(-8000); });
     child.stdin.on('error', () => undefined);   // a killed encoder: the frames POST reports it
     writing.done = new Promise((done, fail) => {
-      child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+      child.on('error', e => fail(new StoreError(500, startError(tools.ffmpeg, e).message)));
       child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${writing.stderr.trim().split('\n').slice(-2).join(' ')}`)));
     });
     writing.done.catch(() => undefined);
@@ -335,7 +335,7 @@ function runFfmpeg(args: string[]) {
     const child = spawn(tools.ffmpeg, args, { windowsHide: true });
     let stderr = '';
     child.stderr.on('data', (c: Buffer) => { stderr = (stderr + c.toString('utf8')).slice(-8000); });
-    child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+    child.on('error', e => fail(new StoreError(500, startError(tools.ffmpeg, e).message)));
     child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${stderr.trim().split('\n').slice(-2).join(' ')}`)));
   });
 }

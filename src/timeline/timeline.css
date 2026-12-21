@@ -95,6 +95,8 @@
 .episode-page button.on { background: #3d5bd9; }
 .episode-page .badge { background: #2f2f3a; border-radius: 3px; padding: 1px 6px; font-size: 12px; }
 .banner { position: fixed; top: 38px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 10px; align-items: center; background: #3a2f12; color: #ffe2a8; border: 1px solid #6a5420; border-radius: 6px; padding: 6px 12px; }
+.banner.media-errors { top: 76px; align-items: flex-start; max-width: min(900px, 80vw); background: #3a1717; color: #ffd0d0; border-color: #7a2c2c; }
+.banner.media-errors ul { margin: 4px 0 0; padding-left: 18px; }
 .hint { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 30; background: #2b2b35; border: 1px solid #4a4a58; border-radius: 6px; padding: 6px 14px; color: var(--text); }
 .context-menu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 190px; background: #26262e; border: 1px solid #45454f; border-radius: 6px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .context-menu:focus { outline: none; }

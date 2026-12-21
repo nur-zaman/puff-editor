@@ -114,6 +114,23 @@ test('an Episode that does not exist shows an error with a way home', async ({ p
 });
 
 
+test('a Speaker cache that cannot be made (a missing tool) is named in a banner', async ({ page }) => {
+  // the e2e servers have every tool, so the server's answer is replaced with what a missing ffmpeg
+  // and Rhubarb report (tests/missing-tools.test.ts checks the server side)
+  seedEpisode('tl-notools');
+  rmSync(path.join(W, 'episodes/tl-notools/cache/lipsync'), { recursive: true, force: true });
+  const errors = ['ffmpeg was not found at PUFF_FFMPEG=C:/nope/ffmpeg.exe. Point PUFF_FFMPEG at ffmpeg.exe, or unset it to use ffmpeg from PATH.',
+    'Rhubarb was not found at PUFF_RHUBARB=C:/nope/rhubarb.exe, so lip sync can\'t be made.'];
+  await page.route('**/api/episodes/tl-notools/cache-status', route => route.fulfill({ json: { status: {}, errors } }));
+  await page.goto(base + '/episode/tl-notools');
+  const banner = page.getByTestId('media-errors');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("can't be made");
+  await expect(banner.getByRole('listitem')).toHaveText(errors);
+  await banner.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(banner).toHaveCount(0);
+});
+
 test('a new Episode with no Avatars opens; a file from a newer app or with errors says so instead of crashing', async ({ page }) => {
   json(path.join(W, 'episodes/tl-empty/episode.json'), createEpisode('landscape'));
   await page.goto(base + '/episode/tl-empty');

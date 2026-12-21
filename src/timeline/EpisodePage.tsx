@@ -9,11 +9,14 @@ import './timeline.css';
 export function EpisodePage({ episodeId }: { episodeId: string }) {
   const [data, setData] = useState<EpisodeData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // why Speaker caches (waveform, loudness, lip sync) can't be made: a missing tool, a failed build
+  const [mediaErrors, setMediaErrors] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState(false);
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
     let active = true;
-    setData(null); setError(null);
+    setData(null); setError(null); setMediaErrors([]); setDismissed(false);
     loadEpisodeData(episodeId).then(d => { if (active) setData(d); }, e => { if (active) setError(String(e instanceof Error ? e.message : e)); });
     return () => { active = false; };
   }, [episodeId]);
@@ -31,6 +34,14 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
       const merged = { loudness: cache.loudness ?? old.loudness, peaks: cache.peaks ?? old.peaks, lipsync: cache.lipsync ?? old.lipsync };
       return merged.loudness === old.loudness && merged.peaks === old.peaks && merged.lipsync === old.lipsync ? d : { ...d, caches: { ...d.caches, [sha]: merged } };
     }));
+    const addErrors = (errors: string[]) => setMediaErrors(old => {
+      const merged = [...new Set([...old, ...errors])];
+      return merged.length === old.length ? old : merged;
+    });
+    source.addEventListener('media-error', event => {
+      const m = JSON.parse((event as MessageEvent).data) as { episodeId: string; error: string };
+      if (m.episodeId === episodeId) addErrors([m.error]);
+    });
     source.addEventListener('media-progress', event => {
       const m = JSON.parse((event as MessageEvent).data) as { episodeId: string; sha256: string; value: number };
       if (m.episodeId !== episodeId || m.value < 1) return;
@@ -50,9 +61,11 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
       const entries = Object.fromEntries(Object.entries(d.episode.media).filter(([, m]) => missing.includes(m.sha256)));
       asking = true;
       void fetch(`/api/episodes/${encodeURIComponent(episodeId)}/cache-status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: entries }) })
-        .then(r => r.ok ? r.json() as Promise<{ status: Record<string, Record<string, boolean>> }> : null)
+        .then(r => r.ok ? r.json() as Promise<{ status: Record<string, Record<string, boolean>>; errors?: string[] }> : null)
         .then(r => {
           if (!r) return;
+          // a media error sent before this page's event stream connected is reported here too
+          if (r.errors?.length) addErrors(r.errors);
           let waiting = false;
           for (const sha of missing) {
             const row = r.status[sha] ?? {}, have = d.caches[sha];
@@ -81,5 +94,14 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
       ? <p role="alert">This Episode was saved by a newer version of the app, so this version cannot show or change it.</p>
       : <><p role="alert">This episode.json has problems, so the editor cannot open it:</p><ul>{data.errors.slice(0, 20).map((e, i) => <li key={i}><code>{e}</code></li>)}</ul></>}
   </main>;
-  return <Editor data={data} />;
+  return <>
+    {mediaErrors.length > 0 && !dismissed && <div className="banner media-errors" role="alert" data-testid="media-errors">
+      <div>
+        <strong>Some Speaker caches (waveform, loudness, lip sync) can't be made, so their lanes stay empty:</strong>
+        <ul>{mediaErrors.map(m => <li key={m}>{m}</li>)}</ul>
+      </div>
+      <button type="button" onClick={() => setDismissed(true)}>Dismiss</button>
+    </div>}
+    <Editor data={data} />
+  </>;
 }
