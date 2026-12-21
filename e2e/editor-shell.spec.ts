@@ -59,7 +59,7 @@ test('the Layout menu name box takes the focus and its keys never run editor sho
   await expect(motions).toHaveCount(2);
   await expect(page.getByTestId('marks')).toHaveCount(0);
   await expect(page.locator('[data-testid="expression"]')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
 });
@@ -132,4 +132,54 @@ test('in a narrow window the transport wraps within its column and every control
   await zoom.click();
   await expect.poll(ppf).not.toBe(before);
   await page.screenshot({ path: 'work/e2e-narrow-transport.png' });
+});
+
+test('keyboard only: Tab moves the focus, [ and ] switch the target Avatar, timeline items and palette entries are reachable (#77)', async ({ page }) => {
+  await open(page);
+  const transport = page.getByRole('toolbar', { name: 'Transport' });
+  const focused = () => page.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? 'BODY' : e.getAttribute('aria-label') ?? e.textContent?.trim() ?? e.tagName; });
+  /** Presses Tab until the focus is on `name` (at most `max` presses). */
+  async function tabTo(name: string | RegExp, max = 120) {
+    for (let i = 0; i < max; i++) {
+      await page.keyboard.press('Tab');
+      const now = await focused();
+      if (typeof name === 'string' ? now === name : name.test(now)) return i + 1;
+    }
+    throw new Error(`Tab never reached ${name}`);
+  }
+  // from the start of the page, Tab moves through the header; the target Avatar stays
+  // (after a take-over, the browser goes on from where the removed banner was: around the page and back)
+  expect(await focused()).toBe('BODY');
+  await tabTo('Layout ▾');
+  await expect(transport).toContainText('target: Nur');
+  await page.keyboard.press('Shift+Tab');
+  expect(await focused()).not.toBe('BODY');
+  // [ and ] switch the target Avatar
+  await page.locator('body').focus();
+  await page.keyboard.press('BracketRight');
+  await expect(transport).toContainText('target: Sam');
+  await page.keyboard.press('BracketLeft');
+  await expect(transport).toContainText('target: Nur');
+  // a palette entry: Enter adds it at the playhead for the target Avatar
+  const motions = page.locator('[data-lane="motions:host"] [data-testid="motion"]');
+  await expect(motions).toHaveCount(2);
+  for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');   // 10 s
+  await page.getByRole('button', { name: 'Add greet at the playhead' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(motions).toHaveCount(3);
+  await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('300');
+  await page.getByRole('button', { name: 'Add studio.png as a Background at the playhead' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-testid="background"]')).toHaveCount(2);
+  // a timeline item takes the focus with Tab and shows a ring; focusing selects it; Delete deletes it
+  await page.getByRole('button', { name: 'Zoom in' }).focus();
+  await tabTo(/^Motion nod at /);
+  const nod = page.getByRole('button', { name: /^Motion nod at / });
+  await expect(nod).toBeFocused();
+  await expect(nod).toHaveClass(/selected/);
+  expect(await nod.evaluate(e => getComputedStyle(e).outlineStyle)).toBe('solid');
+  await page.screenshot({ path: 'work/e2e-keyboard-focus.png' });
+  await page.keyboard.press('Delete');
+  await expect(motions).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Motion nod at / })).toHaveCount(0);
 });

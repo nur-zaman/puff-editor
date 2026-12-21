@@ -198,6 +198,7 @@ export function Editor({ data }: { data: EpisodeData }) {
 
   // ---- adding ----
   const targetAvatar = episode.avatars[target] ?? null;
+  const nextTarget = (dir: 1 | -1) => { const n = doc.avatars.length; if (n) setTarget(i => (i + dir + n) % n); };
   const visualMedia = Object.entries(doc.media).filter(([, m]) => m.kind !== 'audio').map(([k]) => k);
   const ioRange = (from: number): [number, number] => marks.in !== null && marks.out !== null && marks.out > marks.in ? [marks.in, marks.out] : [from, from + DEFAULT_RANGE_FRAMES];
   const apply = (added: Added) => {
@@ -321,6 +322,13 @@ export function Editor({ data }: { data: EpisodeData }) {
     else if (item.kind === 'mute') add('mute', where, frame);
     else add(item.kind, where, frame, item.value);
   }
+  /** Enter on a palette entry: adds it at the playhead, for the target Avatar (a Pose: its own Avatar). */
+  function addFromPalette(item: PaletteItem, as: 'overlay' | 'background') {
+    if (item.kind === 'media') add(as, {}, playhead, item.value);
+    else if (item.kind === 'pose') add('pose', { avatarId: item.avatarId }, playhead, item.value);
+    else if (item.kind === 'motion') add('motion', {}, playhead, item.value);
+    else add(item.kind, {}, playhead, item.kind === 'expression' ? item.value : undefined, ioRange(playhead));
+  }
   const remove = (ref: ItemRef) => { if (!editable) return; commit(deleteItem(doc, ref)); setSelection(null); };
   const split = (ref: ItemRef) => {
     if (!editable) return;
@@ -348,7 +356,6 @@ export function Editor({ data }: { data: EpisodeData }) {
       // a header menu or popup form keeps its keys: a name typed there never runs a shortcut (#64);
       // Escape still closes the timeline's context menu
       if (place === 'popup' && !(e.key === 'Escape' && menu)) return;
-      if (e.key === 'Tab' && t && t !== document.body && t.closest('a, button, [tabindex]')) return;
       const step = e.shiftKey ? FPS : 1;
       const range = ioRange(playhead);
       let handled = true;
@@ -366,7 +373,9 @@ export function Editor({ data }: { data: EpisodeData }) {
         case 'i': case 'I': setMarks(m => ({ ...m, in: playhead })); break;
         case 'o': case 'O': setMarks(m => ({ ...m, out: playhead })); break;
         case 'Escape': if (menu) setMenu(null); else if (marks.in !== null || marks.out !== null) setMarks({ in: null, out: null }); else setSelection(null); break;
-        case 'Tab': if (doc.avatars.length) setTarget(i => (i + (e.shiftKey ? doc.avatars.length - 1 : 1)) % doc.avatars.length); break;
+        // Tab moves the focus as usual (#77); [ and ] switch the target Avatar
+        case ']': nextTarget(1); break;
+        case '[': nextTarget(-1); break;
         case 'm': case 'M': add('motion', {}, playhead); break;
         case 'e': case 'E': add('expression', {}, playhead, undefined, range); break;
         case 'u': case 'U': add('mute', {}, playhead, undefined, range); break;
@@ -430,7 +439,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       <button type="button" onClick={() => void restoreAutosave()}>Restore it</button>
       <button type="button" onClick={() => setOfferAutosave(false)}>Keep the saved Episode</button>
     </div>}
-    <Palette episode={episode} data={data} names={names} editable={editable} />
+    <Palette episode={episode} data={data} names={names} editable={editable} onAdd={addFromPalette} />
     <section className="preview-area" aria-label="Preview">
       <div className="stage" style={{ aspectRatio: `${episode.width} / ${episode.height}` }} data-testid="stage">
         <canvas ref={setCanvas} className="preview-canvas" data-testid="preview-canvas" />
@@ -449,7 +458,8 @@ export function Editor({ data }: { data: EpisodeData }) {
       <button type="button" aria-pressed={loop} aria-label="Loop" title="Loop (Ctrl+L)" className={loop ? 'on' : ''} onClick={() => setLoop(l => !l)}>⟲</button>
       {(marks.in !== null || marks.out !== null) && <span className="muted small" data-testid="marks">in {marks.in === null ? '—' : timecode(marks.in)} · out {marks.out === null ? '—' : timecode(marks.out)}</span>}
       <ShortMenu episodeId={id} episode={doc} marks={marks} />
-      <span className="target">target: <b style={{ color: avatarColor(target) }}>{targetAvatar ? names[targetAvatar.id] : 'none'}</b></span>
+      <button type="button" className="target" onClick={() => nextTarget(1)} disabled={doc.avatars.length < 2} title="Next target Avatar for new items (] next, [ previous)">
+        target: <b style={{ color: avatarColor(target) }}>{targetAvatar ? names[targetAvatar.id] : 'none'}</b></button>
       <span className="muted small">next Motion: <b>{MOTION_KINDS[motionKind]}</b></span>
       <span className="zoom">
         <button type="button" aria-label="Zoom out" onClick={() => setView(zoomAround(view, 1 / ZOOM_STEP, playhead, length))}>−</button>

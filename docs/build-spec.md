@@ -330,7 +330,7 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
 | Home / End | start / end |
 | I / O | mark in / out (Esc clears) |
 | Ctrl+L | loop toggle (call `preventDefault`; pick another key if Chrome won't allow it) |
-| Tab | target Avatar for new items |
+| [ / ] | previous / next target Avatar for new items (Tab and Shift+Tab move the focus, as usual) |
 | M | add Motion at playhead |
 | 1–6 | Motion kind (retypes a selected Motion) |
 | E | Expression range (I→O, else 2 s) |

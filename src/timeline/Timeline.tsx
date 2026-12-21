@@ -7,7 +7,7 @@ import type { Derived, EpisodeData } from './data';
 import { avatarColor, poseColor } from './draw';
 import { LipsyncLane, WaveLane } from './canvas';
 import { GROUPS, laneRows, poseLane, type GroupKind, type LaneRow } from './lanes';
-import { frameToX, rulerTicks, visibleFrames, type View } from './view';
+import { frameToX, rulerTicks, timecode, visibleFrames, type View } from './view';
 
 export const HEADER_WIDTH = 168;
 export type Selection = ItemRef | null;
@@ -88,6 +88,12 @@ export function Timeline({ data, episode, derived, view, playhead, marks, collap
   </div>;
 }
 
+const KIND_NAME: Record<ItemRef['kind'], string> = { motion: 'Motion', expression: 'Expression', pose: 'Pose switch', mute: 'Mute-mouth', overlay: 'Overlay', background: 'Background' };
+/** Keyboard access (#77): Tab reaches each item, and focusing one selects it (Delete, S and the Inspector then apply). */
+const focusable = (item: ItemRef, interact: Interact, label: string, at: number) => ({
+  tabIndex: 0, role: 'button', 'aria-label': `${KIND_NAME[item.kind]} ${label} at ${timecode(at)}`,
+  onFocus: (e: React.FocusEvent) => { if (e.target === e.currentTarget) interact.select(item); },
+});
 const within = (view: View, start: number, end: number) => { const { from, to } = visibleFrames(view); return end >= from && start <= to; };
 /** A range item: drag the body to move it, its edges to resize it; right-click for its menu. */
 function Range({ view, start, end, className, style, shape, label, selected, testId, item, interact }: {
@@ -99,6 +105,7 @@ function Range({ view, start, end, className, style, shape, label, selected, tes
   const x0 = frameToX(view, start), x1 = frameToX(view, end);
   const live = item && interact;
   return <div className={`item ${className}${selected ? ' selected' : ''}`} data-testid={testId} data-item={live ? item.id : undefined} title={typeof label === 'string' ? label : undefined}
+    {...(live ? focusable(item, interact, typeof label === 'string' ? label : '', start) : {})}
     style={{ left: x0, width: Math.max(2, x1 - x0), ...style }}
     onPointerDown={live ? e => { if (e.button === 0) interact.itemDown(e, item, 'move'); } : undefined}
     onContextMenu={live ? e => { e.preventDefault(); interact.itemMenu(e, item); } : undefined}>
@@ -111,8 +118,9 @@ function Range({ view, start, end, className, style, shape, label, selected, tes
   </div>;
 }
 /** A marker item (Motion, Pose switch): drag to move; right-click for its menu. */
-function markerHandlers(item: ItemRef, interact: Interact) {
+function markerHandlers(item: ItemRef, interact: Interact, label: string, at: number) {
   return {
+    ...focusable(item, interact, label, at),
     'data-item': item.id,
     onPointerDown: (e: ReactPointerEvent) => { if (e.button === 0) interact.itemDown(e, item, 'move'); },
     onContextMenu: (e: ReactMouseEvent) => { e.preventDefault(); interact.itemMenu(e, item); },
@@ -135,7 +143,7 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
     case 'lipsync': return <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} />;
     case 'motions': return <>{avatar!.motions.filter(m => within(view, m.at, m.at)).map(m =>
       <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color }} data-testid="motion"
-        {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
+        {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact, m.motion, m.at)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
     case 'expressions': return <>{avatar!.expressions.filter(x => within(view, x.start, x.end)).map(x => {
       // fades drawn as ramps at both ends of the range
       const w = Math.max(2, (x.end - x.start) * view.pxPerFrame);
@@ -156,7 +164,7 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
           className={s.fadeTo ? 'pose-fade' : 'pose-held'} label={s.fadeTo || s.start > 0 ? '' : name(s.poseId)}
           style={{ background: s.fadeTo ? `linear-gradient(to right, ${poseColor(order(s.poseId))}, ${poseColor(order(s.fadeTo))})` : poseColor(order(s.poseId)) }} />)}
         {markers.filter(m => within(view, m.at, m.at)).map(m => <div key={m.id} className={`marker pose-switch${m.error ? ' error' : ''}${isSel('pose', m.id) ? ' selected' : ''}`} data-testid="pose-switch"
-          title={m.error} style={{ left: frameToX(view, m.at) }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact)}>{m.label}</div>)}
+          title={m.error} style={{ left: frameToX(view, m.at) }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact, m.label, m.at)}>{m.label}</div>)}
       </>;
     }
     case 'mute': return <>{avatar!.muteMouth.filter(r => within(view, r.start, r.end)).map(r => <Range key={r.id} view={view} start={r.start} end={r.end} className="mute" testId="mute"
