@@ -6,7 +6,9 @@ import { pipeline } from 'node:stream';
 import { realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { MediaEntry } from '../../episode/types';
+import { MediaPipeline, sweepScratch } from '../media/pipeline';
 import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, assertSlug } from './store';
@@ -31,6 +33,12 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
   const store = new WorkspaceStore(root, options.renderingEpisodes);
   const locks = new LockTable(options.now);
   const events = new EventHub();
+  const media = new MediaPipeline((dir, event) => events.send('media-progress', { episodeId: basename(dir), ...event }));
+  // builds missing caches in the background; failures reach the editor as events
+  const prepareLater = (id: string, entries: Iterable<MediaEntry>) => {
+    void media.prepare(store.episodeDir(id), entries).then(errors => { for (const error of errors) events.send('media-error', { episodeId: id, error }); });
+  };
+  const swept = new Set<string>();
   const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.library); });
 
   async function body(req: IncomingMessage, limit = 32 * 1024 * 1024): Promise<Record<string, unknown>> {
@@ -76,6 +84,17 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     throw new StoreError(400, 'Lock kind must be episode or pose.');
   };
 
+  /** Media entries from a request body, checked so cache work stays inside the Episode folder. */
+  const mediaOf = (b: Record<string, unknown>): MediaEntry[] => {
+    const table = b.media;
+    if (typeof table !== 'object' || table === null || Array.isArray(table)) throw new StoreError(400, 'Send { media: { <id>: entry } }.');
+    return Object.values(table as Record<string, MediaEntry>).map(e => {
+      if (typeof e?.file !== 'string' || !/^media\/(?!\.\.?$)[^/\\]+$/.test(e.file) || !/^[0-9a-f]{64}$/.test(String(e.sha256)) || !['audio', 'video', 'image'].includes(e.kind))
+        throw new StoreError(400, 'Invalid media entry.');
+      return e;
+    });
+  };
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const url = new URL(req.url ?? '/', 'http://local');
     const isApi = url.pathname.startsWith('/api/'), isFile = url.pathname.startsWith('/files/');
@@ -89,6 +108,9 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
       if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]') throw new StoreError(403, 'Local requests only.');
       const parts = url.pathname.split('/').slice(2).map(p => { try { return decodeURIComponent(p); } catch { throw new StoreError(400, 'Invalid path encoding.'); } });
       const m = req.method ?? 'GET';
+      const requireLock = (id: string) => {
+        if (!locks.holds(`episode:${id}`, req.headers['x-lock-token'] as string | undefined)) throw new StoreError(423, 'This tab does not hold the Episode lock (read-only).');
+      };
       const route = (method: string, pattern: string) => {
         if (method !== m && !(method === 'GET' && m === 'HEAD')) return null;
         const want = pattern.split('/');
@@ -128,10 +150,38 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         const b = await body(req); assertSlug(String(b.id ?? ''), 'Episode');
         await store.createEpisode(String(b.id), b.kind === 'short' ? 'short' : 'landscape'); json(201, { id: b.id }); return true;
       }
-      if ((p = route('GET', 'episodes/:'))) { json(200, await store.openEpisode(p[0], url.searchParams.get('autosave') === '1' ? 'autosave' : 'episode')); return true; }
+      if ((p = route('GET', 'episodes/:'))) {
+        const opened = await store.openEpisode(p[0], url.searchParams.get('autosave') === '1' ? 'autosave' : 'episode');
+        // reopening rebuilds any cache file that is missing (a deleted cache/, a missing proxy)
+        if (opened.episode && m === 'GET') {
+          // leftovers from a crash are swept once per server run, never under a running job
+          if (!swept.has(p[0])) { swept.add(p[0]); await sweepScratch(store.episodeDir(p[0])).catch(() => undefined); }
+          prepareLater(p[0], Object.values((opened.episode as { media: Record<string, MediaEntry> }).media));
+        }
+        json(200, opened); return true;
+      }
+      if ((p = route('POST', 'episodes/:/media'))) {
+        requireLock(p[0]);
+        const name = url.searchParams.get('name');
+        if (!name) throw new StoreError(400, 'Give the file name as ?name=.');
+        await store.openEpisode(p[0]);
+        let entry: MediaEntry;
+        try { entry = await media.importStream(store.episodeDir(p[0]), req, name); }
+        catch (error) { throw new StoreError(422, `Could not import ${name}: ${(error as Error).message}`); }
+        prepareLater(p[0], [entry]);
+        json(201, { entry }); return true;
+      }
+      if ((p = route('POST', 'episodes/:/prepare'))) {
+        const entries = mediaOf(await body(req));
+        await store.openEpisode(p[0]);
+        const errors = await media.prepare(store.episodeDir(p[0]), entries);
+        json(200, { status: await media.status(store.episodeDir(p[0]), entries), errors }); return true;
+      }
+      if ((p = route('POST', 'episodes/:/cache-status'))) { await store.openEpisode(p[0]); json(200, { status: await media.status(store.episodeDir(p[0]), mediaOf(await body(req))) }); return true; }
+      if ((p = route('DELETE', 'episodes/:/cache/lipsync'))) { requireLock(p[0]); await media.clearLipsync(store.episodeDir(p[0])); json(200, { cleared: true }); return true; }
       if ((p = route('PUT', 'episodes/:')) || (p = route('PUT', 'episodes/:/autosave'))) {
         const autosave = parts.length === 3;
-        if (!locks.holds(`episode:${p[0]}`, req.headers['x-lock-token'] as string | undefined)) throw new StoreError(423, 'This tab does not hold the Episode lock (read-only).');
+        requireLock(p[0]);
         await store.saveEpisode(p[0], (await body(req)).episode, autosave ? 'autosave' : 'save');
         json(200, { saved: true }); return true;
       }
@@ -157,6 +207,6 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     }
   }
 
-  return { root, store, locks, events, ready, handle, close: () => events.close() };
+  return { root, store, locks, events, media, ready, handle, close: () => events.close() };
 }
 export type WorkspaceServer = ReturnType<typeof createWorkspaceServer>;
