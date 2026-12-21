@@ -7,7 +7,7 @@ import type { Derived, EpisodeData } from './data';
 import { avatarColor, poseColor } from './draw';
 import { LipsyncLane, WaveLane } from './canvas';
 import { GROUPS, laneRows, poseLane, type GroupKind, type LaneRow } from './lanes';
-import { frameToX, rulerTicks, timecode, visibleFrames, type View } from './view';
+import { frameToX, markerWidths, rulerTicks, timecode, visibleFrames, type View } from './view';
 
 export const HEADER_WIDTH = 168;
 export type Selection = ItemRef | null;
@@ -141,9 +141,12 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
       return <WaveLane peaks={sha ? data.caches[sha]?.peaks ?? null : null} view={view} height={row.height} color={color} />;
     }
     case 'lipsync': return <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} />;
-    case 'motions': return <>{avatar!.motions.filter(m => within(view, m.at, m.at)).map(m =>
-      <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color }} data-testid="motion"
+    case 'motions': {
+      const shown = avatar!.motions.filter(m => within(view, m.at, m.at)), widths = markerWidths(shown.map(m => m.at), view.pxPerFrame);
+      return <>{shown.map((m, i) =>
+      <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color, maxWidth: widths[i] }} data-testid="motion" title={m.motion}
         {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact, m.motion, m.at)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
+    }
     case 'expressions': return <>{avatar!.expressions.filter(x => within(view, x.start, x.end)).map(x => {
       // fades drawn as ramps at both ends of the range
       const w = Math.max(2, (x.end - x.start) * view.pxPerFrame);
@@ -159,12 +162,13 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
       const name = (id: string) => poses.find(p => p.id === id)?.name ?? id;
       const usable = (id: string) => !!character?.poseStatus[id]?.built;
       const { segments, markers } = poseLane(avatar!, derived.length, name, usable, poses.map(p => p.id));
+      const shownMarkers = markers.filter(m => within(view, m.at, m.at)), widths = markerWidths(shownMarkers.map(m => m.at), view.pxPerFrame);
       return <>
         {segments.filter(s => within(view, s.start, s.end)).map(s => <Range key={`${s.start}-${s.poseId}`} view={view} start={s.start} end={s.end} testId="pose-segment"
           className={s.fadeTo ? 'pose-fade' : 'pose-held'} label={s.fadeTo || s.start > 0 ? '' : name(s.poseId)}
           style={{ background: s.fadeTo ? `linear-gradient(to right, ${poseColor(order(s.poseId))}, ${poseColor(order(s.fadeTo))})` : poseColor(order(s.poseId)) }} />)}
-        {markers.filter(m => within(view, m.at, m.at)).map(m => <div key={m.id} className={`marker pose-switch${m.error ? ' error' : ''}${isSel('pose', m.id) ? ' selected' : ''}`} data-testid="pose-switch"
-          title={m.error} style={{ left: frameToX(view, m.at) }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact, m.label, m.at)}>{m.label}</div>)}
+        {shownMarkers.map((m, i) => <div key={m.id} className={`marker pose-switch${m.error ? ' error' : ''}${isSel('pose', m.id) ? ' selected' : ''}`} data-testid="pose-switch"
+          title={m.error ?? m.label} style={{ left: frameToX(view, m.at), maxWidth: widths[i] }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact, m.label, m.at)}>{m.label}</div>)}
       </>;
     }
     case 'mute': return <>{avatar!.muteMouth.filter(r => within(view, r.start, r.end)).map(r => <Range key={r.id} view={view} start={r.start} end={r.end} className="mute" testId="mute"
