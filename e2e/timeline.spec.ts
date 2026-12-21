@@ -145,6 +145,18 @@ test('a Speaker cache that cannot be made (a missing tool) is named in a banner'
   await expect(banner).toHaveCount(0);
 });
 
+test('caches that are still being built are asked for without 404s in the console (#108)', async ({ page }) => {
+  seedEpisode('tl-building');
+  rmSync(path.join(W, 'episodes/tl-building/cache'), { recursive: true, force: true });
+  const errors: string[] = [];
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto(base + '/episode/tl-building');
+  await expect(page.getByTestId('timecode')).toBeVisible();
+  // the editor polls every second while the caches build
+  await page.waitForTimeout(4000);
+  expect(errors.filter(e => /404/.test(e))).toEqual([]);
+});
+
 test('a failed Rhubarb install says why, and the button stays for another try', async ({ page }) => {
   seedEpisode('tl-notools2');
   rmSync(path.join(W, 'episodes/tl-notools2/cache/lipsync'), { recursive: true, force: true });

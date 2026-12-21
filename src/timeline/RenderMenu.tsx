@@ -10,8 +10,7 @@ type JobSummary = Omit<RenderJob, 'snapshot'> & { output?: string };
 
 /**
  * Opens the /render tab unless one already runs the queue (reopening it would reload it and
- * restart its job). Call it in the click handler, before any slow await, or the browser may
- * block the pop-up. Resolves false when the pop-up was blocked.
+ * restart its job). Resolves false when the pop-up was blocked (the menu then offers a link).
  */
 export async function openRenderTab(): Promise<boolean> {
   if ('locks' in navigator) {
@@ -28,6 +27,7 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [finished, setFinished] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [errorOpen, setErrorOpen] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useDismiss(open, root, () => setOpen(false));
@@ -46,12 +46,14 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   }, [episodeId]);
   const range = marks.in !== null && marks.out !== null && marks.out > marks.in ? { start: marks.in, end: marks.out } : null;
   const queue = async (kind: 'mp4' | 'alpha', withRange: boolean) => {
-    setOpen(false); setError(null);
-    setBlocked(!await openRenderTab());
+    setOpen(false); setError(null); setErrorOpen(false);
     const r = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}/render`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lock-Token': token() ?? '' },
       body: JSON.stringify({ kind, episode, ...(withRange && range ? { range } : {}) }) });
     const d = await r.json().catch(() => ({}));
+    // a refused render (a missing Rhubarb, an invalid range) opens no /render tab (#108); the queued
+    // one opens it now, which a slow request may leave to the blocked-pop-up link below
     if (!r.ok) { setError(d.error ?? `${r.status}`); return; }
+    setBlocked(!await openRenderTab());
     const warnings = (d.job as RenderJob).warnings;
     if (warnings.length) setError(warnings.join(' '));
   };
@@ -73,6 +75,11 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
     {blocked && active.length > 0 && <span className="render-error" role="alert" data-testid="render-open-page">
       The browser blocked the render page. <a href="/render" target="puff-render" onClick={() => setBlocked(false)}>Open the render page ↗</a> to start rendering.
     </span>}
-    {error && <span className="render-error" role="alert">{error}</span>}
+    {/* one line in the header; the whole message opens below it (#108) */}
+    {error && <span className="render-error" role="alert" data-testid="render-error">
+      <button type="button" className="render-error-text" title={error} aria-expanded={errorOpen} onClick={() => setErrorOpen(o => !o)}>{error}</button>
+      <button type="button" className="render-error-close" aria-label="Dismiss" onClick={() => { setError(null); setErrorOpen(false); }}>×</button>
+      {errorOpen && <span className="render-error-full" data-testid="render-error-full">{error}</span>}
+    </span>}
   </div>;
 }

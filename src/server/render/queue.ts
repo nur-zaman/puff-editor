@@ -149,8 +149,8 @@ export class RenderQueue {
   async create(episodeId: string, kind: RenderKind, snapshot: Episode, range: { start: number; end: number }) {
     await this.loaded;
     if (!(range.end > range.start) || range.start < 0) throw new StoreError(400, 'The render range is empty.');
-    // a render never goes ahead without lip sync (#76)
-    if (needsLipsync(snapshot) && !rhubarbAvailable()) throw new StoreError(424, missingToolMessage('rhubarb'));
+    // a render never goes ahead without lip sync (#76); lip sync already made for every Speaker needs no Rhubarb (#108)
+    if (!rhubarbAvailable() && await this.lipsyncMissing(episodeId, snapshot)) throw new StoreError(424, missingToolMessage('rhubarb'));
     const poseHashes: Record<string, string> = {};
     for (const key of usedPoses(snapshot)) {
       const [c, p] = key.split('/');
@@ -171,6 +171,14 @@ export class RenderQueue {
     this.jobs.set(job.id, job);
     await this.save(job);
     return job;
+  }
+
+  /** A Speaker track with audio whose lip sync cache isn't there yet: making it needs Rhubarb. */
+  private async lipsyncMissing(episodeId: string, episode: Episode) {
+    const speakers = speakerAudio(episode);
+    if (!speakers.length) return false;
+    const status = await this.media.status(this.store.episodeDir(episodeId), speakers);
+    return speakers.some(m => !status[m.sha256]?.lipsync);
   }
 
   private async freeBytes(dir: string) {
@@ -245,7 +253,7 @@ export class RenderQueue {
   async prepare(id: string, runner = '') {
     const job = await this.setPhase(id, 'prepare', runner);
     // a job queued before Rhubarb went missing fails here instead of rendering without lip sync
-    if (needsLipsync(job.snapshot) && !rhubarbAvailable()) {
+    if (!rhubarbAvailable() && await this.lipsyncMissing(job.episodeId, job.snapshot)) {
       const message = missingToolMessage('rhubarb');
       await this.fail(id, message);
       throw new StoreError(424, message);
@@ -435,8 +443,8 @@ export class RenderQueue {
   async close() { if (this.writing) await this.killWriting(this.writing.jobId); }
 }
 
-/** A Speaker track with audio gets lip sync, so rendering it needs Rhubarb. */
-const needsLipsync = (episode: Episode) => episode.avatars.some(a => episode.media[a.speaker.media]?.kind === 'audio');
+/** The Speaker tracks with audio: each gets lip sync. */
+const speakerAudio = (episode: Episode) => episode.avatars.flatMap(a => { const m = episode.media[a.speaker.media]; return m?.kind === 'audio' ? [m] : []; });
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 

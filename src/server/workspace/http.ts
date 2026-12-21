@@ -12,6 +12,7 @@ import { episodeLength } from '../../episode/edits';
 import { validateEpisode } from '../../episode/validate';
 import { RenderQueue } from '../render/queue';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
+import { cacheFile } from '../../media/cache-files';
 import { rhubarbAvailable, rhubarbInstallable, ToolError } from '../media/tools';
 import { installRhubarb } from '../../../tools/fetch-rhubarb.mjs';
 import { EventHub } from './events';
@@ -261,6 +262,17 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
           prepareLater(p[0], Object.values((opened.episode as { media: Record<string, MediaEntry> }).media));
         }
         json(200, opened); return true;
+      }
+      // a Speaker track's three caches at once, each null while it is still being made: the editor polls
+      // them while they build, and a 404 per missing file filled the console with errors (#108)
+      if ((p = route('GET', 'episodes/:/speaker-cache/:'))) {
+        if (!/^[0-9a-f]{64}$/.test(p[1])) throw new StoreError(400, 'Not a media sha256.');
+        const dir = store.episodeDir(p[0]);
+        const read = async (kind: 'loudness' | 'peaks' | 'lipsync') => {
+          try { return JSON.parse(await readFile(join(dir, cacheFile(p![1], kind)), 'utf8')) as unknown; } catch { return null; }
+        };
+        const [loudness, peaks, lipsync] = await Promise.all([read('loudness'), read('peaks'), read('lipsync')]);
+        json(200, { loudness, peaks, lipsync }); return true;
       }
       if ((p = route('POST', 'episodes/:/media'))) {
         requireLock(p[0]);
