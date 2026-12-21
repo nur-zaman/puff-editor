@@ -24,6 +24,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${isolatedPort}`,
     reuseExistingServer: false,
     // short render segments, so a few seconds of render still cover several segments and a concat
-    env: { PUFF_WORKSPACE: isolatedWorkspace, PUFF_RENDER_SEGMENT_FRAMES: '45' },
+    // and a short stall limit, so a closed /render tab fails its job within the test
+    env: { PUFF_WORKSPACE: isolatedWorkspace, PUFF_RENDER_SEGMENT_FRAMES: '45', PUFF_RENDER_STALL_MS: '20000' },
   }],
 });

@@ -304,7 +304,7 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
             const status = gl.clientWaitSync(fence, 0, 0);
             if (status === gl.WAIT_FAILED) {
               pending[slot] = null; gl.deleteSync(fence);
-              reject(new Error('GPU readback failed.'));
+              reject(new Error(gl.isContextLost() ? 'The WebGL context was lost.' : 'GPU readback failed.'));
               return;
             }
             if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) { settle(slot); return; }

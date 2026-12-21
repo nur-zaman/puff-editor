@@ -172,3 +172,28 @@ test('cancel keeps the job resumable; resume finishes it with every frame; disca
   await expect(render.getByTestId('render-queue').locator('li')).toHaveCount(0);
   expect(existsSync(jobsDir()) ? readdirSync(jobsDir()) : []).toHaveLength(0);
 });
+
+test('a /render tab that stops sending fails its job with a message; Resume keeps the finished segments (#75)', async ({ page, context }) => {
+  await clearQueue(page);
+  await openEditor(page);
+  await marks(page, 0, 270);                       // 6 segments
+  await queue(page, 'MP4 of I→O range');
+  let render = await context.newPage();
+  await render.goto(`${base}/render`);
+  await expect.poll(async () => (await onlyJob(page))?.segmentsDone.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
+  // the tab goes away mid-segment (as a hung or crashed one would): the job fails instead of staying running
+  await render.close();
+  await expect.poll(async () => (await onlyJob(page))?.state, { timeout: 60_000 }).toBe('failed');
+  const failed = await (await page.request.get(`${base}/api/render/jobs`)).json() as { jobs: { id: string; error: string; segmentsDone: number[] }[] };
+  expect(failed.jobs[0].error).toMatch(/^The render page sent no frames for 20 s: it hung, crashed or was closed\./);
+  expect(failed.jobs[0].segmentsDone.length).toBeGreaterThan(0);
+  render = await context.newPage();
+  await render.goto(`${base}/render`);
+  const job = render.getByTestId('render-queue').locator('li[data-state="failed"]');
+  await expect(job).toContainText('sent no frames');
+  await job.getByRole('button', { name: 'Resume' }).click();
+  await expect(render.getByTestId('render-done').locator('li')).toHaveCount(1, { timeout: 180_000 });
+  const output = (await render.getByTestId('render-done').locator('li').getAttribute('data-output'))!;
+  expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');
+  await render.close();
+});

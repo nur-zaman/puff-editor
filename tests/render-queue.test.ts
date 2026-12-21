@@ -11,6 +11,8 @@ import { createEpisode } from '../src/episode/create';
 import { encoderArgs, estimateBytes, outputName, segments } from '../src/server/render/jobs';
 
 const W = 64, H = 36, FRAME = W * H * 4;
+/** An open segment fails its job after this long without frames (the real one is 2 min). */
+const STALL_MS = 5000;
 let root: string, ws: WorkspaceServer, http: Server, base: string, token: string;
 
 const api = async (path: string, init: RequestInit = {}) => {
@@ -58,7 +60,7 @@ async function run(kind: 'mp4' | 'alpha', range?: { start: number; end: number }
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'puff-render-'));
-  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10 });
+  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10, renderStallMs: STALL_MS });
   await ws.ready;
   http = createServer((req, res) => { void ws.handle(req, res); });
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
@@ -75,9 +77,10 @@ beforeAll(async () => {
 afterAll(async () => { ws.close(); await new Promise(done => http.close(done)); rmSync(root, { recursive: true, force: true }); });
 
 describe('render jobs (pure)', () => {
-  test('segments of 1800 frames, outputs never overwrite, the encoders of §11', () => {
-    expect(segments({ start: 100, end: 3700 })).toEqual([{ index: 0, start: 100, end: 1900 }, { index: 1, start: 1900, end: 3700 }]);
-    expect(segments({ start: 0, end: 1801 }).map(s => s.end - s.start)).toEqual([1800, 1]);
+  test('segments of 300 frames, outputs never overwrite, the encoders of §11', () => {
+    // 10 s segments: a stopped render resumes losing at most 10 s (#75)
+    expect(segments({ start: 100, end: 700 })).toEqual([{ index: 0, start: 100, end: 400 }, { index: 1, start: 400, end: 700 }]);
+    expect(segments({ start: 0, end: 301 }).map(s => s.end - s.start)).toEqual([300, 1]);
     const when = new Date(2026, 11, 21, 9, 5);
     expect(outputName('ep', 'mp4', when, () => false)).toBe('ep-2026-12-21-0905.mp4');
     expect(outputName('ep', 'alpha', when, n => n === 'ep-2026-12-21-0905-alpha.mov')).toBe('ep-2026-12-21-0905-2-alpha.mov');
@@ -156,6 +159,28 @@ describe('render queue with ffmpeg', () => {
     expect(ws.renders.renderingEpisodes().has('ep')).toBe(false);
   }, 60_000);
 
+  test('a segment that gets no frames fails its job with a message; Resume keeps the finished segments (#75)', async () => {
+    const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 25 } });
+    await post('/api/render/next');
+    const dir = join(root, 'episodes/ep/exports/.jobs', job.id);
+    await post(`/api/render/jobs/${job.id}/segments/0/start`);
+    await sendFrames(job.id, 0, frames(10, [0, 0, 0]));
+    await post(`/api/render/jobs/${job.id}/segments/0/end`);
+    await post(`/api/render/jobs/${job.id}/segments/1/start`);
+    await sendFrames(job.id, 1, frames(2, [0, 0, 0]));
+    // the /render tab hangs: no more frames come
+    await expect.poll(async () => (await api(`/api/render/jobs/${job.id}`)).job.state, { timeout: STALL_MS + 10_000, interval: 250 }).toBe('failed');
+    const failed = (await api(`/api/render/jobs/${job.id}`)).job;
+    expect(failed.error).toMatch(/^The render page sent no frames for 5 s: it hung, crashed or was closed\./);
+    expect(readdirSync(dir)).toContain('seg_000.mp4');
+    expect(readdirSync(dir)).not.toContain('seg_001.mp4.part');
+    // a page that wakes up learns the job stopped
+    await expect(sendFrames(job.id, 1, frames(1, [0, 0, 0]))).rejects.toMatchObject({ status: 409 });
+    expect((await post(`/api/render/jobs/${job.id}/resume`)).job.state).toBe('queued');
+    expect((await post('/api/render/next')).job.segmentsDone).toEqual([0]);
+    await api(`/api/render/jobs/${job.id}`, { method: 'DELETE' });
+  }, 60_000);
+
   test('next() is serialized: calls at once all get the same job, and only one job runs', async () => {
     const a = (await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } })).job;
     const b = (await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 5, end: 10 } })).job;
@@ -163,7 +188,7 @@ describe('render queue with ffmpeg', () => {
     expect(got.map(g => g.job.id)).toEqual([a.id, a.id, a.id]);
     expect((await api('/api/render/jobs')).jobs.filter((j: { state: string }) => j.state === 'running')).toHaveLength(1);
     for (const j of [a, b]) await api(`/api/render/jobs/${j.id}`, { method: 'DELETE' });
-  });
+  }, 60_000);
 
   test('a short segment is refused, and only whole frames are accepted', async () => {
     const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } });

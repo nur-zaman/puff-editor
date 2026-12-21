@@ -1,8 +1,11 @@
 // Render jobs (spec §11): what a job is, its segments, its encoders and its output name. Pure.
 import type { Episode } from '../../episode/types';
 
-/** Frames per video segment (one ffmpeg process each). */
-export const SEGMENT_FRAMES = 1800;
+/**
+ * Frames per video segment (one ffmpeg process each): 10 s, so a render that stops (a closed or
+ * hung /render tab, a server restart) resumes losing at most 10 s of work (#75).
+ */
+export const SEGMENT_FRAMES = 300;
 export type RenderKind = 'mp4' | 'alpha';
 export type JobState = 'queued' | 'running' | 'cancelled' | 'failed';
 export type Phase = 'prepare' | 'audio' | 'video' | 'finalize';
