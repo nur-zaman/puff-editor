@@ -128,6 +128,13 @@ test('a new Episode with no Avatars opens; a file from a newer app or with error
   json(path.join(W, 'episodes/tl-broken/episode.json'), broken);
   await page.goto(base + '/episode/tl-broken');
   await expect(page.getByTestId('episode-unreadable')).toContainText('has problems');
+  // an id used twice says what it clashes with (#73)
+  const clash = createEpisode('landscape');
+  clash.media = { host: { file: 'media/host.wav', kind: 'audio', sha256: 'aaaa', durationFrames: 300 } };
+  clash.avatars = [avatar('host', 'tl-nur', 'host', {})];
+  json(path.join(W, 'episodes/tl-clash/episode.json'), clash);
+  await page.goto(base + '/episode/tl-clash');
+  await expect(page.getByTestId('episode-unreadable')).toContainText('avatars[0].id: "host" is already used by media "host"');
 });
 
 test('browser shortcuts and focused controls keep their keys', async ({ page }) => {

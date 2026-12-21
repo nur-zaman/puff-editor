@@ -171,7 +171,16 @@ describe('review follow-ups', () => {
     bad.background[0].id = 'a1';
     const errors = validateEpisode(bad).join('\n');
     expect(errors).toContain('muteMouth[0]');
-    expect(errors).toContain('duplicate id a1');
+    // the message names what already uses the id (#73)
+    expect(errors).toContain('background[0].id: "a1" is already used by avatars[0]');
+  });
+  test('an id clashing with a media key or another item names both (#73)', () => {
+    const bad = structuredClone(sample()) as unknown as { media: Record<string, unknown>; avatars: { id: string; motions: { id: string }[] }[] };
+    const [key] = Object.keys(bad.media);
+    bad.avatars[0].id = key;
+    const errors = validateEpisode(bad);
+    expect(errors).toContain(`avatars[0].id: "${key}" is already used by media "${key}"`);
+    expect(errors.join('\n')).not.toMatch(/duplicate id/);
   });
   test('a corrupt episode.json is replaced by a valid save', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'puff-ep-'));
