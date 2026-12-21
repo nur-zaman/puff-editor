@@ -1,11 +1,25 @@
 // Render from the Episode editor (spec §11): queue an MP4 or an Alpha export of the whole
-// Episode or the I→O range; the /render tab runs the queue. Shows this Episode's jobs.
+// Episode or the I→O range; the /render tab runs the queue, so queuing opens it (spec §2). Shows
+// this Episode's jobs.
 import { useEffect, useRef, useState } from 'react';
 import type { Episode } from '../episode/types';
-import type { RenderJob } from '../server/render/jobs';
+import { RENDER_RUNNER_LOCK, type RenderJob } from '../server/render/jobs';
 import { useDismiss } from './dismiss';
 
 type JobSummary = Omit<RenderJob, 'snapshot'> & { output?: string };
+
+/**
+ * Opens the /render tab unless one already runs the queue (reopening it would reload it and
+ * restart its job). Call it in the click handler, before any slow await, or the browser may
+ * block the pop-up. Resolves false when the pop-up was blocked.
+ */
+export async function openRenderTab(): Promise<boolean> {
+  if ('locks' in navigator) {
+    const { held = [] } = await navigator.locks.query();
+    if (held.some(l => l.name === RENDER_RUNNER_LOCK)) return true;
+  }
+  return window.open('/render', 'puff-render') !== null;
+}
 
 export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   episodeId: string; episode: Episode; marks: { in: number | null; out: number | null }; editable: boolean; token: () => string | null;
@@ -14,6 +28,7 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [finished, setFinished] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useDismiss(open, root, () => setOpen(false));
   useEffect(() => {
@@ -32,6 +47,7 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   const range = marks.in !== null && marks.out !== null && marks.out > marks.in ? { start: marks.in, end: marks.out } : null;
   const queue = async (kind: 'mp4' | 'alpha', withRange: boolean) => {
     setOpen(false); setError(null);
+    setBlocked(!await openRenderTab());
     const r = await fetch(`/api/episodes/${encodeURIComponent(episodeId)}/render`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lock-Token': token() ?? '' },
       body: JSON.stringify({ kind, episode, ...(withRange && range ? { range } : {}) }) });
     const d = await r.json().catch(() => ({}));
@@ -54,6 +70,9 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
       {jobs.length > 0 && <ul className="render-jobs" data-testid="render-jobs">{jobs.map(j => <li key={j.id}>{j.kind === 'mp4' ? 'MP4' : 'Alpha'} {j.range.start}–{j.range.end}: {j.state}</li>)}</ul>}
     </div>}
     {finished.length > 0 && <span className="render-done" data-testid="render-done">Rendered {finished.at(-1)}</span>}
+    {blocked && active.length > 0 && <span className="render-error" role="alert" data-testid="render-open-page">
+      The browser blocked the render page. <a href="/render" target="puff-render" onClick={() => setBlocked(false)}>Open the render page ↗</a> to start rendering.
+    </span>}
     {error && <span className="render-error" role="alert">{error}</span>}
   </div>;
 }

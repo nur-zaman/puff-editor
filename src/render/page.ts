@@ -11,7 +11,7 @@ import { parseRig } from '../rig/validate';
 import { SceneSim, type PoseSource } from '../scene/sim';
 import type { SpeakerCache } from '../scene/derive';
 import type { RenderJob } from '../server/render/jobs';
-import { segments } from '../server/render/jobs';
+import { RENDER_RUNNER_LOCK, segments } from '../server/render/jobs';
 import { loadCharacter, loadSpeakerCache } from '../timeline/data';
 import { avatarDraws, type Align } from './avatarDraws';
 import type { UploadReply, UploadRequest } from './upload.worker';
@@ -346,5 +346,5 @@ async function main() {
 // other's encoder. A second tab waits here and takes over when the first closes.
 if ('locks' in navigator) {
   const waiting = setTimeout(() => { $('render-title').textContent = 'Another render tab is running the queue. This tab takes over when it closes.'; }, 300);
-  void navigator.locks.request('puff-render-runner', async () => { clearTimeout(waiting); await main(); });
+  void navigator.locks.request(RENDER_RUNNER_LOCK, async () => { clearTimeout(waiting); await main(); });
 } else void main();

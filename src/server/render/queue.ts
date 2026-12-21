@@ -73,12 +73,19 @@ export class RenderQueue {
     }
   }
 
-  private async save(job: RenderJob) {
-    await mkdir(this.jobDir(job), { recursive: true });
-    const file = join(this.jobDir(job), 'job.json');
-    await writeFile(`${file}.tmp`, JSON.stringify(job, null, 2));
-    await rename(`${file}.tmp`, file);
-    this.notify(job);
+  /** One job.json write at a time per job: two at once (a /render tab's next() during create) share the .tmp file. */
+  private saving = new Map<string, Promise<void>>();
+  private save(job: RenderJob) {
+    const write = (this.saving.get(job.id) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      await mkdir(this.jobDir(job), { recursive: true });
+      const file = join(this.jobDir(job), 'job.json');
+      await writeFile(`${file}.tmp`, JSON.stringify(job, null, 2));
+      await rename(`${file}.tmp`, file);
+      this.notify(job);
+    });
+    this.saving.set(job.id, write);
+    void write.finally(() => { if (this.saving.get(job.id) === write) this.saving.delete(job.id); }).catch(() => undefined);
+    return write;
   }
 
   async list() { await this.loaded; return [...this.jobs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
