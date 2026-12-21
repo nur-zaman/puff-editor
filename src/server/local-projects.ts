@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { readFile, readdir, realpath, stat, writeFile, rename, unlink, mkdir, cp, lstat, rm } from 'node:fs/promises';
@@ -249,20 +250,25 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
     }
   };
 }
-export function localProjectsPlugin(root: string, poses?: () => PoseAccess | null): Plugin {
+export function localProjectsPlugin(root: string, poses?: () => PoseAccess | null, watchFolder: typeof watch = watch): Plugin {
   const base = resolve(root, 'projects');
   const variantProject = (file: string) => {
     const parts = relative(base, file).split(sep);
     if (!safeName.test(parts[0]) || parts[0].startsWith('.') || parts[0] === SAMPLE) return;
     if (parts[1] === 'variants' || (parts[1] === 'built' && parts[2] === 'sprites')) return parts[0];
   };
+  let watcher: FSWatcher | null = null, stopped = false, retry: ReturnType<typeof setTimeout> | undefined;
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const stop = () => { stopped = true; clearTimeout(retry); watcher?.close(); watcher = null; for (const timer of timers.values()) clearTimeout(timer); timers.clear(); };
   return { name: 'local-studio-projects', apply: 'serve', config(config) {
     if (config.server?.watch === null) return;
-    // Configure this before Vite starts watching the root, not only after add().
-    return { server: { watch: { ignored: [(file: string) => inside(base, file) && relative(base, file).split(sep).some(part => part.startsWith('.'))] } } };
+    // Vite's watcher holds a handle on every folder it watches, and on Windows a folder with an
+    // open handle inside can't be renamed: a rebuild's `built/` could never be published. So Vite
+    // doesn't watch projects at all (configured before it starts watching the root); one
+    // recursive fs.watch below holds a handle on the projects folder only.
+    return { server: { watch: { ignored: [(file: string) => inside(base, file)] } } };
   }, configureServer(server) {
     server.middlewares.use(localProjectMiddleware(root, revealFolder, runTool, poses));
-    const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const changed = (file: string) => {
       const name = variantProject(file);
       if (!name) return;
@@ -272,15 +278,32 @@ export function localProjectsPlugin(root: string, poses?: () => PoseAccess | nul
         server.ws.send({ type: 'custom', event: 'studio:variants-changed', data: { name } });
       }, 800));
     };
-    server.watcher.on('error', error => {
+    const warn = (error: unknown) => {
       const failure = fileSystemError(root, error);
       server.config.logger.warn(`[local-studio-projects] Watch error: ${failure?.body.error ?? 'File watcher failed.'}`);
-    });
-    server.watcher.add(base);
-    server.watcher.on('all', (_event, file) => changed(file));
-    server.httpServer?.once('close', () => { for (const timer of timers.values()) clearTimeout(timer); });
-  }, handleHotUpdate(context) {
-    // Only the current project's assets change; keep the editor and its history mounted.
-    if (variantProject(context.file)) return [];
-  } };
+    };
+    // a watcher that errors is closed by Node: start a new one a second later, so reloads go on.
+    // (Recursive watching lists folders with readdir and doesn't follow symlinked folders.)
+    const start = () => {
+      if (stopped) return;
+      try {
+        mkdirSync(base, { recursive: true });
+        const current = watchFolder(base, { recursive: true }, (_event, file) => { if (file) changed(resolve(base, file.toString())); });
+        watcher = current;
+        current.on('error', error => {
+          warn(error);
+          current.close();
+          if (watcher === current) watcher = null;
+          clearTimeout(retry); retry = setTimeout(start, 1000);
+        });
+      } catch (error) { warn(error); clearTimeout(retry); retry = setTimeout(start, 1000); }
+    };
+    if (server.config.server.watch !== null) { stopped = false; start(); }
+    server.httpServer?.once('close', stop);
+  },
+  // Vite calls this when the dev server closes (also in middleware mode, with no httpServer)
+  closeBundle: stop,
+  // no handleHotUpdate: Vite doesn't watch projects/, so a variant write never reaches HMR and the
+  // editor and its history stay mounted
+  };
 }

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, resolve, basename } from 'node:path';
+import { join, resolve, basename, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { PNG } from 'pngjs';
 import fixture from '../samples/miko-qipao/rig.json' with { type: 'json' };
@@ -13,7 +13,8 @@ test.beforeEach(async () => {
   await mkdir(resolve('projects'), { recursive: true });
   directory = await mkdtemp(join(resolve('projects'), 'workflow-check-')); name = basename(directory);
   await cp(resolve('samples/miko-qipao'), directory, { recursive: true,
-    filter: path => !['review', 'variants', 'variant-masks', 'built/sprites'].some(folder => path.startsWith(`${resolve('samples/miko-qipao')}/${folder}`)) });
+    // compare with / separators: on Windows cp passes \-separated paths
+    filter: path => { const rel = relative(resolve('samples/miko-qipao'), path).split(sep).join('/'); return !['review', 'variants', 'variant-masks', 'built/sprites'].some(folder => rel === folder || rel.startsWith(`${folder}/`)); } });
 });
 test.afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 async function open(page: Page) {
@@ -52,7 +53,8 @@ test('rebuild runs the real local tool, reloads changed pixels and keeps selecti
   await button.click(); await expect(page.getByTestId('stale-banner')).toHaveCount(0, { timeout: 60000 });
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
   expect(await page.getByTestId('preview').evaluate(canvas => [(canvas as HTMLCanvasElement).width, (canvas as HTMLCanvasElement).height])).toEqual(beforeSize);
-  expect(await pixels(page)).not.toBe(before); expect(await readFile(join(directory, 'built/base.png'))).not.toEqual(base);
+  // the new layers can reach the canvas a frame after the preview reports ready
+  await expect.poll(() => pixels(page)).not.toBe(before); expect(await readFile(join(directory, 'built/base.png'))).not.toEqual(base);
   await expect(editor).toHaveAttribute('data-focus-group', 'eyes'); await expect(page.getByTestId('zoom-value')).toHaveText(zoomText!);
   await expect(point).toHaveValue('451'); await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Undo', exact: true }).click(); await expect(point).toHaveValue('446');
