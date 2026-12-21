@@ -451,10 +451,11 @@ export function Editor({ data }: { data: EpisodeData }) {
       <ShortMenu episodeId={id} episode={doc} marks={marks} />
       <span className="target">target: <b style={{ color: avatarColor(target) }}>{targetAvatar ? names[targetAvatar.id] : 'none'}</b></span>
       <span className="muted small">next Motion: <b>{MOTION_KINDS[motionKind]}</b></span>
-      <span className="spacer" />
-      <button type="button" aria-label="Zoom out" onClick={() => setView(zoomAround(view, 1 / ZOOM_STEP, playhead, length))}>−</button>
-      <button type="button" aria-label="Fit Episode" onClick={() => { setFitted(true); setViewRaw(fitView(length, width)); }}>fit</button>
-      <button type="button" aria-label="Zoom in" onClick={() => setView(zoomAround(view, ZOOM_STEP, playhead, length))}>+</button>
+      <span className="zoom">
+        <button type="button" aria-label="Zoom out" onClick={() => setView(zoomAround(view, 1 / ZOOM_STEP, playhead, length))}>−</button>
+        <button type="button" aria-label="Fit Episode" onClick={() => { setFitted(true); setViewRaw(fitView(length, width)); }}>fit</button>
+        <button type="button" aria-label="Zoom in" onClick={() => setView(zoomAround(view, ZOOM_STEP, playhead, length))}>+</button>
+      </span>
     </div>
     <main className="timeline-area" ref={setMain}>
       <div style={{ marginLeft: HEADER_WIDTH }}>
