@@ -25,6 +25,8 @@ export interface FrameRange { id: string; start: number; end: number }
 
 export interface Avatar {
   id: string;
+  /** Display name; absent means the Character's name (a build-time addition, ADR 0008). */
+  name?: string;
   characterId: string;
   initialPoseId: string;
   seed: number;

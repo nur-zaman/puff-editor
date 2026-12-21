@@ -14,6 +14,12 @@
 
 **Avatar**: a Character placed in an Episode. It has a current Pose, a position, scale and flip from the Layout, and is driven by one Speaker track.
 
+**Media**: a file imported into an Episode: a recording used as a Speaker track, or an image or video used by Background and Overlay clips. Importing copies the file into the Episode, so it never changes afterwards, even if the original does.
+_Avoid_: asset, upload, source file
+
+**Import**: bringing a file from outside the Workspace into an Episode as Media. Imported Media is in use only once it is chosen as an Avatar's Speaker track or placed as a clip.
+_Avoid_: upload, add file
+
 **Speaker track**: the recorded audio file of one person. One per Avatar, with its own volume, which is set automatically on import so the voices sound equally loud. The final audio is the speaker tracks mixed at their volumes.
 
 **Lip sync**: mouth shapes over time, generated automatically once per Speaker track and closed wherever that track isn't Talking. Never hand-edited: it is adjusted only through the bleed gate settings and Mute-mouth ranges.

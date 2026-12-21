@@ -47,6 +47,30 @@ export function resizeBox(b: Box, dx: number, dy: number, minSide = 16): Box {
   return { ...b, w: Math.round(b.w * f), h: Math.round(b.h * f) };
 }
 
+/**
+ * Where a new Avatar goes (ADR 0008): in the widest free horizontal gap between the existing
+ * Avatars' art and the frame edges, standing on the bottom edge, scaled to fit 90% of the frame
+ * height and the gap's width, and never enlarged past scale 1. The others don't move.
+ * @param existing each Avatar's anchor x and its drawn art (null: not drawn yet, only its anchor counts)
+ * @param art the new Avatar's initial Pose (null: unknown; the anchor goes mid-gap at scale 1)
+ */
+export function placeNewAvatar(existing: readonly { x: number; rect: Box | null }[], art: ArtInfo | null, width: number, height: number): AvatarLayout {
+  const taken = existing.map(e => e.rect ? [e.rect.x, e.rect.x + e.rect.w] : [e.x, e.x])
+    .map(([a, b]) => [Math.max(0, Math.min(width, a)), Math.max(0, Math.min(width, b))]).sort((p, q) => p[0] - q[0]);
+  let gap = [0, width], best = -1, from = 0;
+  for (const [a, b] of [...taken, [width, width]]) {
+    if (a - from > best) { best = a - from; gap = [from, a]; }
+    from = Math.max(from, b);
+  }
+  const [g0, g1] = gap;
+  if (!art || art.width <= 0 || art.height <= 0) return { x: Math.round((g0 + g1) / 2), y: height, scale: 1, flip: false };
+  const unitW = art.width * art.alignScale, unitH = art.height * art.alignScale;
+  const scale = Math.max(MIN_SCALE, Math.min(1, 0.9 * height / unitH, 0.95 * Math.max(1, g1 - g0) / unitW));
+  const s = scale * art.alignScale, w = art.width * s, h = art.height * s;
+  const left = g0 + (g1 - g0 - w) / 2;
+  return { x: Math.round(left + art.anchor[0] * s), y: Math.round(height - h + art.anchor[1] * s), scale: Math.round(scale * 1000) / 1000, flip: false };
+}
+
 // ---- presets ----
 
 export interface LayoutPreset { id: string; name: string; width: number; height: number; avatars: AvatarLayout[] }

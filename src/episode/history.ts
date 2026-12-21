@@ -27,6 +27,17 @@ export class EpisodeHistory {
     this.present = deepFreeze(next);
     return this.present;
   }
+  /**
+   * Folds a follow-up change into the latest step (auto-level after an add) while the present is
+   * still `since`; once anything else was committed, undone or redone, it is a step of its own.
+   */
+  amend(next: Episode, since: Episode): Episode {
+    if (next === this.present) return this.present;
+    if (this.present !== since) return this.commit(next);
+    this.future = [];
+    this.present = deepFreeze(next);
+    return this.present;
+  }
   undo(): Episode {
     const previous = this.past.pop();
     if (previous) { this.future.push(this.present); this.present = previous; }

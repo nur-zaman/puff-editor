@@ -95,7 +95,7 @@ Tickets: [What is the Episode project file schema?](https://github.com/nur-zaman
             "width": 1920, "height": 1080, "proxy": "cache/proxy/<sha>.mp4" }
   },
   "avatars": [{
-    "id": "a1", "characterId": "nur", "initialPoseId": "standing",
+    "id": "a1", "name": "Host" /* optional: absent means the Character's name */, "characterId": "nur", "initialPoseId": "standing",
     "seed": 12345, "idleMotions": true, "listeningReactions": true,
     "speaker": { "media": "m1", "volumeDb": 0, "noiseFloorDb": -58 /* optional override */ },
     "layout": { "x": 0, "y": 0, "scale": 1, "flip": false },      // places the Pose anchor, output px
@@ -125,7 +125,8 @@ Tickets: [What is the Episode project file schema?](https://github.com/nur-zaman
   - The "processing" state (a proxy being built) exists only at runtime.
   - A missing proxy is rebuilt on load.
   - WebCodecs decodes only AV1, H.264, HEVC, VP8 and VP9, so other video gets an H.264 proxy at import.
-- **Ids** are short random strings, unique within the file.
+- **Ids** are short random strings, unique within the file. The editor makes them (Avatars, media keys, items); the user never types one (ADR 0008).
+- **Avatar `name`** is optional and only for display (ADR 0008). Without it the Character's name is shown, numbered when two Avatars share one.
 
 ### Undo, save, versioning
 - **Undo:** the document is immutable in memory. Each committed gesture (pointer-up, dialog OK) pushes one snapshot. History is not persisted.
@@ -316,6 +317,10 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
   - Use a keyboard shortcut.
   - Right-click a lane for an add menu at the cursor: Motion, Expression range, Pose switch to the next Pose, Mute-mouth range, Overlay or Background.
 - **Right-click on an item:** Delete, or Split at playhead.
+- **Importing Media (ADR 0008):** **Import…** in the palette, or files dropped on the palette, copy the files into the Episode, one undo step each. An image or video dropped on a Background or Overlay lane is imported and placed there as one step. A recording is refused on a lane, with a pointer to Add Avatar. An unused file can be removed from the palette; the file stays in `media/`.
+- **Adding an Avatar (ADR 0008):** **Add Avatar…** opens a dialog: Character, initial Pose (built ones only), Speaker track (required: an unused recording, or import one) and Name. OK is one undo step. The new Avatar goes in the widest free gap of the frame, the others don't move, and its gain is auto-levelled when its loudness arrives (folded into the add's undo step while that is the latest).
+- **Removing an Avatar:** from the Inspector or a right-click on its lanes, one undo step, no confirmation. Its media stays imported.
+- **Replace recording…** (Inspector): another recording for the Speaker track, one undo step. Markers and Mute-mouth ranges stay at their frames; a hint warns when the length differs.
 - **Editing:** drag to move, and drag edges to resize. Each gesture is one undo step on pointer-up.
 - **Snapping:** items snap to frames, the playhead, in/out marks and item edges. Hold Alt to bypass.
 - **Merging:** Mute-mouth ranges that overlap or touch merge on commit (§4).
