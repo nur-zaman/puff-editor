@@ -58,10 +58,12 @@ test('an MP4 range render: queued in the editor, drawn on /render, joined from s
   await openEditor(page);
   await marks(page, 60, 165);                      // 105 frames: segments of 45, 45 and 15
   const before = outputs();
+  // queuing opens the /render tab (#63), which starts the job
+  const opened = context.waitForEvent('page');
   await queue(page, 'MP4 of I→O range', 'work/e2e-render-menu.png');
-  await expect(page.getByTestId('render-status')).toContainText('queued');
-  const render = await context.newPage();
-  await render.goto(`${base}/render`);
+  const render = await opened;
+  await expect(render).toHaveURL(`${base}/render`);
+  await expect(page.getByTestId('render-status')).toContainText(/queued|rendering/);
   await expect(render.getByTestId('render-title')).toContainText(`${ID} · MP4 · frames 60–165`);
   await expect(render.getByTestId('render-stats')).toContainText('fps', { timeout: 60_000 });
   await render.screenshot({ path: 'work/e2e-render-page.png' });
@@ -93,9 +95,9 @@ test('an Alpha export of a range: ProRes 4444 with straight alpha and pcm_s24le'
   await clearQueue(page);
   await openEditor(page);
   await marks(page, 30, 60);
+  const opened = context.waitForEvent('page');
   await queue(page, 'Alpha export of I→O range');
-  const render = await context.newPage();
-  await render.goto(`${base}/render`);
+  const render = await opened;
   await expect(render.getByTestId('render-done').locator('li')).toHaveCount(1, { timeout: 180_000 });
   const output = (await render.getByTestId('render-done').locator('li').getAttribute('data-output'))!;
   expect(output).toMatch(/-alpha\.mov$/);
@@ -117,9 +119,10 @@ test('cancel keeps the job resumable; resume finishes it with every frame; disca
   await clearQueue(page);
   await openEditor(page);
   await marks(page, 0, 270);                       // 6 segments
+  const opened = context.waitForEvent('page');
   await queue(page, 'MP4 of I→O range');
-  const render = await context.newPage();
-  await render.goto(`${base}/render`);
+  const render = await opened;
+  const tabs = context.pages().length;
   await expect.poll(async () => (await onlyJob(page))?.segmentsDone.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(1);
   await render.getByRole('button', { name: 'Cancel' }).click();
   await expect(render.getByTestId('render-phase')).toContainText('Cancelled');
@@ -171,6 +174,29 @@ test('cancel keeps the job resumable; resume finishes it with every frame; disca
   await cancelled.getByRole('button', { name: 'Discard' }).click();
   await expect(render.getByTestId('render-queue').locator('li')).toHaveCount(0);
   expect(existsSync(jobsDir()) ? readdirSync(jobsDir()) : []).toHaveLength(0);
+  // while a /render tab runs the queue, queuing doesn't open (or reload) another one
+  expect(context.pages()).toHaveLength(tabs);
+});
+
+test('queuing with the render page blocked says to open it, with a link (#63)', async ({ page, context }) => {
+  await clearQueue(page);
+  await openEditor(page);
+  await marks(page, 0, 30);
+  // a pop-up blocker: window.open returns null
+  await page.evaluate(() => { window.open = () => null; });
+  const tabs = context.pages().length;
+  await queue(page, 'MP4 of I→O range');
+  const notice = page.getByTestId('render-open-page');
+  await expect(notice).toContainText('blocked the render page');
+  const link = notice.getByRole('link', { name: 'Open the render page ↗' });
+  await expect(link).toHaveAttribute('href', '/render');
+  expect(context.pages()).toHaveLength(tabs);
+  const opened = context.waitForEvent('page');
+  await link.click();
+  const render = await opened;
+  await expect(render.getByTestId('render-done').locator('li')).toHaveCount(1, { timeout: 180_000 });
+  await expect(notice).toBeHidden();
+  await render.close();
 });
 
 test('a /render tab that stops sending fails its job with a message; Resume keeps the finished segments (#75)', async ({ page, context }) => {
