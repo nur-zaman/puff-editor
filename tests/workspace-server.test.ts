@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -224,5 +224,68 @@ describe('hot-reload', () => {
       expect(text).toContain('"poseId":"standing"');
       await reader.cancel();
     } finally { live.close(); server.closeAllConnections(); server.close(); }
+  });
+});
+
+describe('New Pose', () => {
+  const png = () => readFileSync('samples/miko-qipao/source.png');
+  const post = (path: string, bytes: Buffer, type = 'image/png') => fetch(base + path, { method: 'POST', headers: { 'Content-Type': type }, body: new Blob([new Uint8Array(bytes)]) });
+  test('creates the folder with source.png and a draft rig, aligned by its bottom centre', async () => {
+    await api('/api/library', 'POST', { id: 'nur', name: 'Nur' });
+    const r = await post('/api/library/nur/poses?id=standing&name=Standing', png());
+    expect(r.status).toBe(201);
+    const dir = join(root, 'library/characters/nur/poses/standing');
+    expect(readFileSync(join(dir, 'source.png')).equals(png())).toBe(true);
+    const draft = JSON.parse(readFileSync(join(dir, 'rig.draft.json'), 'utf8'));
+    const sample = JSON.parse(readFileSync('samples/miko-qipao/rig.json', 'utf8'));
+    expect(draft.image).toEqual(sample.image);
+    expect(draft.eyes).toEqual([{ opening: [], roi: [] }, { opening: [], roi: [] }]);
+    expect(existsSync(join(dir, 'work'))).toBe(true);
+    const character = (await api('/api/library/nur')).data as { poses: { id: string; name: string; align: unknown }[]; poseStatus: Record<string, unknown> };
+    expect(character.poses).toEqual([{ id: 'standing', name: 'Standing', align: { anchor: [sample.image.width / 2, sample.image.height], scale: 1 } }]);
+    expect(character.poseStatus.standing).toEqual({ rigged: false, draft: true, hasSource: true, built: false, sprites: [] });
+  });
+
+  test('refuses non-PNG bodies, bad slugs, duplicates and missing Characters', async () => {
+    await api('/api/library', 'POST', { id: 'nur', name: 'Nur' });
+    expect((await post('/api/library/nur/poses?id=a', Buffer.from('GIF89a-not-a-png-at-all-really'))).status).toBe(400);
+    expect((await post('/api/library/nur/poses?id=a', png(), 'application/json')).status).toBe(400);
+    expect((await post('/api/library/nur/poses?id=Bad%20Id', png())).status).toBe(400);
+    expect((await post('/api/library/nur/poses?id=a', png())).status).toBe(201);
+    expect((await post('/api/library/nur/poses?id=a', png())).status).toBe(409);
+    expect((await post('/api/library/ghost/poses?id=a', png())).status).toBe(404);
+    expect(readdirSync(join(root, 'library/characters/nur/poses'))).toEqual(['a']);
+  });
+
+  test('Pose status reports built layers and drawn sprites', async () => {
+    await api('/api/library', 'POST', { id: 'nur', name: 'Nur' });
+    await ws.store.addPose('nur', 'p', 'P', null);
+    const dir = join(root, 'library/characters/nur/poses/p');
+    mkdirSync(join(dir, 'built/sprites'), { recursive: true });
+    writeFileSync(join(dir, 'rig.json'), '{}');
+    writeFileSync(join(dir, 'built/layers.json'), '{}');
+    writeFileSync(join(dir, 'built/sprites/sprites.json'), JSON.stringify({ build: 'x', layers: { mouth_a: {}, eyes_closed_0: {} } }));
+    const listed = (await api('/api/library')).data.characters as { poseStatus: Record<string, unknown> }[];
+    expect(listed[0].poseStatus.p).toEqual({ rigged: true, draft: false, hasSource: false, built: true, sprites: ['eyes_closed_0', 'mouth_a'] });
+  });
+
+  test('deleting a Pose drops its rig editor lock', async () => {
+    await api('/api/library', 'POST', { id: 'nur', name: 'Nur' });
+    await ws.store.addPose('nur', 'p', 'P', null);
+    const held = (await api('/api/locks', 'POST', { kind: 'pose', id: 'nur/p' })).data as { token: string };
+    expect((await api('/api/library/nur/poses/p', 'DELETE')).status).toBe(200);
+    expect((await api(`/api/locks/${held.token}/heartbeat`, 'POST')).data.held).toBe(false);
+  });
+
+  test('a hand-edited bad Pose id does not break the Character page', async () => {
+    await api('/api/library', 'POST', { id: 'nur', name: 'Nur' });
+    await ws.store.addPose('nur', 'p', 'P', null);
+    const file = join(root, 'library/characters/nur/character.json');
+    const character = JSON.parse(readFileSync(file, 'utf8'));
+    character.poses.push({ id: 'Bad Id', name: 'Bad', align: { anchor: [0, 0], scale: 1 } });
+    writeFileSync(file, JSON.stringify(character));
+    const r = await api('/api/library/nur');
+    expect(r.status).toBe(200);
+    expect((r.data.poseStatus as Record<string, { built: boolean }>)['Bad Id'].built).toBe(false);
   });
 });

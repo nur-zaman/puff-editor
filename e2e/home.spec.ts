@@ -95,11 +95,9 @@ test('opening the app reopens nothing, and unknown paths are not found', async (
   await expect(page).toHaveURL(base + '/');
 });
 
-test('the rig editor still opens at /rig; Workspace Pose links wait for #32', async ({ page }) => {
+test('the rig editor still opens on its sample at /rig', async ({ page }) => {
   await page.goto(base + '/rig');
   await expect(page.getByText('Engine ready', { exact: true })).toBeVisible();
-  await page.goto(base + '/rig/miko/standing');
-  await expect(page.getByText('arrives with #32')).toBeVisible();
 });
 
 test('a taken id that the list does not show moves on to the next suffix', async ({ page }) => {

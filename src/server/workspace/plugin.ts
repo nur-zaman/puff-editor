@@ -16,7 +16,7 @@ export function workspacePlugin(appRoot: string): Plugin & { workspace: () => Wo
     // the Workspace holds media and renders: Vite's own file watcher must not crawl it
     config: () => ({ server: { watch: { ignored: [(file: string) => inside(resolve(file))] } } }),
     configureServer(vite) {
-      server = createWorkspaceServer(root);
+      server = createWorkspaceServer(root, { appRoot });
       vite.config.logger.info(`  Workspace: ${root}`);
       vite.middlewares.use((req, res, next) => { void server!.handle(req, res).then(handled => { if (!handled) next(); }, next); });
       vite.httpServer?.on('close', () => server?.close());

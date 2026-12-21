@@ -3,7 +3,7 @@
 //   /files/...  Library and Episode files, with byte ranges for media
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -11,7 +11,7 @@ import type { MediaEntry } from '../../episode/types';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
 import { EventHub } from './events';
 import { LockTable } from './locks';
-import { StoreError, WorkspaceStore, assertSlug } from './store';
+import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
 
 const TYPES: Record<string, string> = {
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -26,11 +26,14 @@ export interface WorkspaceServerOptions {
   renderingEpisodes?: () => Set<string>;
   now?: () => number;
   watch?: boolean;
+  /** The app folder: the draft rig of a New Pose uses its bundled sample's mesh and view. */
+  appRoot?: string;
 }
 
 export function createWorkspaceServer(root: string, options: WorkspaceServerOptions = {}) {
   root = resolve(root);
-  const store = new WorkspaceStore(root, options.renderingEpisodes);
+  const store = new WorkspaceStore(root, options.renderingEpisodes,
+    async () => JSON.parse(await readFile(join(options.appRoot ?? process.cwd(), 'samples/miko-qipao/rig.json'), 'utf8')));
   const locks = new LockTable(options.now);
   const events = new EventHub();
   const media = new MediaPipeline((dir, event) => events.send('media-progress', { episodeId: basename(dir), ...event }));
@@ -49,6 +52,14 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { throw new StoreError(400, 'Invalid JSON.'); }
     if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new StoreError(400, 'Send a JSON object.');
     return value as Record<string, unknown>;
+  }
+
+  /** A PNG upload's bytes (Content-Type image/png). */
+  async function rawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+    if (req.headers['content-type']?.split(';')[0] !== 'image/png') throw new StoreError(400, 'Send the Pose image as image/png.');
+    const chunks: Buffer[] = []; let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > limit) throw new StoreError(413, 'The image is too large.'); chunks.push(chunk); }
+    return Buffer.concat(chunks);
   }
 
   async function serveFile(req: IncomingMessage, res: ServerResponse, base: string, rel: string[]) {
@@ -138,11 +149,28 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         const b = await body(req); assertSlug(String(b.id ?? ''), 'Character');
         await store.createCharacter(String(b.id), String(b.name ?? '')); json(201, { id: b.id }); return true;
       }
-      if ((p = route('GET', 'library/:'))) { json(200, { id: p[0], ...(await store.readCharacter(p[0])) }); return true; }
+      if ((p = route('GET', 'library/:'))) {
+        const character = await store.readCharacter(p[0]);
+        const poseStatus: Record<string, unknown> = {};
+        // a hand-edited bad Pose id gets an empty status instead of breaking the page
+        for (const pose of character.poses) poseStatus[pose.id] = SLUG.test(pose.id) ? await store.poseStatus(p[0], pose.id) : { rigged: false, draft: false, hasSource: false, built: false, sprites: [] };
+        json(200, { id: p[0], ...character, poseStatus }); return true;
+      }
+      if ((p = route('POST', 'library/:/poses'))) {
+        // the body is the Pose's PNG; ?id= is its slug and ?name= its display name
+        const id = url.searchParams.get('id') ?? '';
+        assertSlug(id, 'Pose');
+        await store.createPose(p[0], id, url.searchParams.get('name') ?? '', await rawBody(req, 64 * 1024 * 1024));
+        json(201, { id }); return true;
+      }
       if ((p = route('PATCH', 'library/:'))) { json(200, await store.updateCharacter(p[0], await body(req) as Parameters<WorkspaceStore['updateCharacter']>[1])); return true; }
       if ((p = route('DELETE', 'library/:'))) { await store.deleteCharacter(p[0]); json(200, { deleted: p[0] }); return true; }
       if ((p = route('GET', 'library/:/usage'))) { json(200, { episodes: await store.usage(p[0]) }); return true; }
-      if ((p = route('DELETE', 'library/:/poses/:'))) { await store.deletePose(p[0], p[1]); json(200, { deleted: p[1] }); return true; }
+      if ((p = route('DELETE', 'library/:/poses/:'))) {
+        await store.deletePose(p[0], p[1]);
+        locks.drop(`pose:${p[0]}/${p[1]}`);       // an open rig editor turns read-only at its next heartbeat
+        json(200, { deleted: p[1] }); return true;
+      }
 
       // Episodes
       if ((p = route('GET', 'episodes'))) { json(200, { episodes: await store.listEpisodes() }); return true; }
@@ -197,6 +225,8 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
       if ((p = route('POST', 'locks'))) { const b = await body(req); json(200, locks.acquire(lockResource(b.kind, b.id), b.takeOver === true)); return true; }
       if ((p = route('POST', 'locks/:/heartbeat'))) { json(200, { held: locks.heartbeat(p[0]) }); return true; }
       if ((p = route('DELETE', 'locks/:'))) { locks.release(p[0]); json(200, { released: true }); return true; }
+      // a closing tab releases with navigator.sendBeacon, which can only POST
+      if ((p = route('POST', 'locks/:/release'))) { locks.release(p[0]); json(200, { released: true }); return true; }
 
       throw new StoreError(404, 'Not found.');
     } catch (error) {

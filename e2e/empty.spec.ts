@@ -11,7 +11,8 @@ test('missing sample images show an empty workspace with project opening control
   await expect(page.getByTestId('ask-agent-new')).toContainText('Open Codex in this repository folder');
   await page.locator('.open-menu > summary').click();
   await expect(page.getByRole('button', { name: 'Load rig.json only…', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Browse for a project folder…', exact: true })).toBeEnabled();
+  // the browser folder picker was removed (spec §1): projects open from the server's list
+  await expect(page.getByRole('button', { name: 'Browse for a project folder…', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('preview')).toHaveCount(0);
   await page.screenshot({ path: 'docs/screenshots/empty-workspace.png' });
   await page.getByRole('button', { name: '日本語', exact: true }).click();

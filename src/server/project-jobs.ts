@@ -75,13 +75,17 @@ export async function variantState(project: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   return VARIANTS.map(name => ({ name, present: name.startsWith('eyes_') ? `${name}_0` in layers && `${name}_1` in layers : name in layers }));
 }
-export async function projectJob(root: string, project: string, tool: Tool, files: ReturnType<typeof decodeVariants> = [], runner = runTool) {
+/**
+ * Runs a tool on a staged copy of a project folder and publishes its outputs. `base` is the
+ * folder that must directly hold the project: `projects/` for upstream projects, a Character's
+ * `poses/` folder for Workspace Poses.
+ */
+export async function projectJob(root: string, project: string, tool: Tool, files: ReturnType<typeof decodeVariants> = [], runner = runTool, base = resolve(root, 'projects')) {
   const checkFolder = async () => {
-    const base = resolve(root, 'projects');
-    if (dirname(project) !== base || await realpath(base) !== base || await realpath(project) !== project) throw new JobError('unsafeFiles', 'The project must be a regular folder inside projects/.');
+    if (dirname(project) !== base || await realpath(base) !== base || await realpath(project) !== project) throw new JobError('unsafeFiles', 'The project must be a regular folder directly inside its parent folder.');
   };
   await checkFolder();
-  const stage = await mkdtemp(join(resolve(root, 'projects'), '.studio-job-'));
+  const stage = await mkdtemp(join(base, '.studio-job-'));
   try {
     for (const name of ['source.png', 'rig.json', 'built', 'variants', 'variant-requests', 'variant-masks']) {
       const source = join(project, name);

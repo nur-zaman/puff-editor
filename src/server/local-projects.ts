@@ -33,7 +33,17 @@ export function revealFolder(path: string): Promise<void> {
   const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
   return new Promise((done, reject) => execFile(command, [path], error => error ? reject(error) : done()));
 }
-export function localProjectMiddleware(root: string, reveal = revealFolder, runner: Runner = runTool) {
+/**
+ * Workspace Poses in the rig editor (spec §1): `/__studio/poses/<characterId>/<poseId>/…` serves
+ * a Pose folder like a project. Writes need the Pose's lock token (X-Lock-Token).
+ */
+export interface PoseAccess {
+  workspace: string;
+  holds(resource: string, token: string | undefined): boolean;
+}
+const POSE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export function localProjectMiddleware(root: string, reveal = revealFolder, runner: Runner = runTool, poses?: () => PoseAccess | null) {
   root = resolve(root);
   const base = resolve(root, 'projects'), sample = resolve(root, 'samples/miko-qipao');
   const saving = new Set<string>();
@@ -55,14 +65,14 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
       await writeFile(temporary, JSON.stringify(rig, null, 2) + '\n', { flag: 'wx' }); await rename(temporary, target);
     } finally { await Promise.all([temporary, backup].map(file => unlink(file).catch(() => undefined))); }
   }
-  async function requests(path: string, name: string) {
+  async function requests(path: string, urlBase: string) {
     const items = [];
     for (const variant of VARIANTS) {
       const prompt = resolve(path, 'variant-requests', variant, 'prompt.md');
       if (await exists(prompt)) {
         await checked(path, resolve(path, 'variant-requests', variant, 'mask.png'));
         items.push({ name: variant, prompt: await readFile(await checked(path, prompt), 'utf8'),
-          maskUrl: `/__studio/projects/${encodeURIComponent(name)}/variant-requests/${variant}/mask.png?v=${Date.now()}` });
+          maskUrl: `${urlBase}/variant-requests/${variant}/mask.png?v=${Date.now()}` });
       }
     }
     return items;
@@ -77,15 +87,28 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
     if (!(await stat(path)).isDirectory()) throw new HttpError(404, 'Project not found.');
     return path;
   }
-  async function info(name: string): Promise<LocalProject | null> {
-    const path = await folder(name), rigPath = resolve(path, 'rig.json');
+  async function info(name: string): Promise<LocalProject | null> { return describe(await folder(name), name, name === SAMPLE); }
+  async function describe(path: string, name: string, readOnly: boolean, baseUrl?: string): Promise<LocalProject | null> {
+    const rigPath = resolve(path, 'rig.json');
     const draft = resolve(path, 'rig.draft.json');
     if (!await exists(rigPath) && !(await exists(draft) && await exists(resolve(path, 'built')))) return null;
     const file = await checked(path, await exists(rigPath) ? rigPath : draft);
-    return { name, relativePath: relative(root, path).split(sep).join('/'), absolutePath: path, displayPath: displayPath(path),
+    return { name, ...(baseUrl ? { baseUrl } : {}), relativePath: relative(root, path).split(sep).join('/'), absolutePath: path, displayPath: displayPath(path),
       rigFile: await exists(rigPath) ? 'rig.json' : 'rig.draft.json',
       updatedAt: (await stat(file)).mtime.toISOString(), hasSprites: await exists(resolve(path, 'built/sprites/sprites.json')),
-      hasVariants: await exists(resolve(path, 'variants')), readOnly: name === SAMPLE };
+      hasVariants: await exists(resolve(path, 'variants')), readOnly };
+  }
+  /** A Workspace Pose folder: it must exist and be a real folder directly in its Character's poses/. */
+  async function poseFolder(access: PoseAccess, characterId: string, poseId: string) {
+    if (!POSE_SLUG.test(characterId) || !POSE_SLUG.test(poseId)) throw new HttpError(400, 'Invalid Pose id.');
+    // canonical from the Workspace root down: a junction or a letter-case difference in the root
+    // itself is fine; only folders below it must not redirect
+    let workspace: string;
+    try { workspace = await realpath(resolve(access.workspace)); } catch { throw new HttpError(404, 'The Workspace is missing.'); }
+    const parent = resolve(workspace, 'library', 'characters', characterId, 'poses'), path = resolve(parent, poseId);
+    if (!await exists(path) || !(await stat(path)).isDirectory()) throw new HttpError(404, 'Pose not found.');
+    if (await realpath(parent) !== parent || await realpath(path) !== path) throw new HttpError(400, 'Pose folders cannot redirect elsewhere.');
+    return { parent, path };
   }
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     if (!req.url?.startsWith('/__studio/')) { next(); return; }
@@ -128,6 +151,26 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
         } catch (error) { await rm(path, { recursive: true, force: true }); throw error; }
         return;
       }
+      if (parts[0] === 'poses') {
+        const access = poses?.();
+        if (!access) throw new HttpError(404, 'No Workspace is served.');
+        if (parts.length < 3) throw new HttpError(404, 'Not found.');
+        const [characterId, poseId] = [parts[1], parts[2]];
+        const { parent, path } = await poseFolder(access, characterId, poseId);
+        const urlBase = `/__studio/poses/${encodeURIComponent(characterId)}/${encodeURIComponent(poseId)}`;
+        errorPath = `library/characters/${characterId}/poses/${poseId}`;
+        if (parts.length === 3 && req.method === 'GET') {
+          const project = await describe(path, `${characterId}/${poseId}`, false, `${urlBase}/`);
+          if (!project) throw new HttpError(404, 'This Pose has no built layers yet.');
+          json(200, project); return;
+        }
+        const token = req.headers['x-lock-token'] as string | undefined;
+        await projectRoute(path, parts.slice(3), urlBase, {
+          readOnly: false, base: parent,
+          requireWrite: () => { if (!access.holds(`pose:${characterId}/${poseId}`, token)) throw new HttpError(423, 'This tab does not hold the Pose lock (read-only).'); },
+        });
+        return;
+      }
       if (parts[0] !== 'projects') throw new HttpError(404, 'Not found.');
       if (parts.length === 1 && req.method === 'GET') {
         if (await exists(base) && await realpath(base) !== base) throw new HttpError(400, 'Project root cannot redirect elsewhere.');
@@ -156,16 +199,28 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
       }
       if (parts.length < 3) throw new HttpError(404, 'Not found.');
       errorPath = parts[1] === SAMPLE ? 'samples/miko-qipao' : `projects/${parts[1]}`;
-      const name = parts[1], path = await folder(name), tail = parts.slice(2);
+      const name = parts[1];
+      await projectRoute(await folder(name), parts.slice(2), `/__studio/projects/${encodeURIComponent(name)}`, { readOnly: name === SAMPLE, base, requireWrite: () => undefined });
+    } catch (error) {
+      if (error instanceof JobError) { json(422, { error: error.code, code: error.code, log: error.log }); return; }
+      const failure = fileSystemError(root, error, errorPath);
+      if (failure) { json(failure.status, failure.body); return; }
+      const status = error instanceof HttpError ? error.status : (error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500;
+      json(status, { error: error instanceof HttpError ? error.message : status === 404 ? 'Project or file not found.' : 'Local project operation failed.' });
+    }
+
+    /** One project folder's routes: reveal, variants, rig save, jobs and file reads. */
+    async function projectRoute(path: string, tail: string[], urlBase: string, opts: { readOnly: boolean; base: string; requireWrite(): void }) {
       if (req.method === 'POST' && tail.length === 1 && tail[0] === 'reveal') {
         await reveal(path); json(200, { path }); return;
       }
       if (req.method === 'GET' && tail.length === 1 && tail[0] === 'variants') {
         const manifest = resolve(path, 'built/sprites/sprites.json'); if (await exists(manifest)) await checked(path, manifest);
-        json(200, { variants: await variantState(path), requests: await requests(path, name) }); return;
+        json(200, { variants: await variantState(path), requests: await requests(path, urlBase) }); return;
       }
       if (req.method === 'POST' && tail.length === 1 && ['rig', 'rebuild', 'variant-requests', 'import-variants'].includes(tail[0])) {
-        if (name === SAMPLE) throw new HttpError(403, 'The sample is read-only.');
+        if (opts.readOnly) throw new HttpError(403, 'The sample is read-only.');
+        opts.requireWrite();
         const action = tail[0], body = await readBody(req, action === 'import-variants' ? 36 * 1024 * 1024 : 1024 * 1024);
         let files: ReturnType<typeof decodeVariants> = [];
         if (action === 'import-variants') { try { files = decodeVariants(body); } catch (error) { throw new HttpError(400, (error as Error).message); } }
@@ -175,8 +230,8 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
           if (action === 'rig') { await saveRig(path, body); json(200, { path: relative(root, resolve(path, 'rig.json')).split(sep).join('/') }); }
           else {
             if (action === 'rebuild' || action === 'variant-requests') await saveRig(path, body?.rig);
-            const result = await projectJob(root, path, action === 'rebuild' ? 'build-layers' : action === 'variant-requests' ? 'variant-requests' : 'build-sprites', files, runner);
-            json(200, { ...result, ...(action === 'variant-requests' ? { requests: await requests(path, name) } : {}) });
+            const result = await projectJob(root, path, action === 'rebuild' ? 'build-layers' : action === 'variant-requests' ? 'variant-requests' : 'build-sprites', files, runner, opts.base);
+            json(200, { ...result, ...(action === 'variant-requests' ? { requests: await requests(path, urlBase) } : {}) });
           }
         } finally { saving.delete(path); }
         return;
@@ -191,16 +246,10 @@ export function localProjectMiddleware(root: string, reveal = revealFolder, runn
       const bytes = await readFile(file);
       res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(bytes);
-    } catch (error) {
-      if (error instanceof JobError) { json(422, { error: error.code, code: error.code, log: error.log }); return; }
-      const failure = fileSystemError(root, error, errorPath);
-      if (failure) { json(failure.status, failure.body); return; }
-      const status = error instanceof HttpError ? error.status : (error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500;
-      json(status, { error: error instanceof HttpError ? error.message : status === 404 ? 'Project or file not found.' : 'Local project operation failed.' });
     }
   };
 }
-export function localProjectsPlugin(root: string): Plugin {
+export function localProjectsPlugin(root: string, poses?: () => PoseAccess | null): Plugin {
   const base = resolve(root, 'projects');
   const variantProject = (file: string) => {
     const parts = relative(base, file).split(sep);
@@ -212,7 +261,7 @@ export function localProjectsPlugin(root: string): Plugin {
     // Configure this before Vite starts watching the root, not only after add().
     return { server: { watch: { ignored: [(file: string) => inside(base, file) && relative(base, file).split(sep).some(part => part.startsWith('.'))] } } };
   }, configureServer(server) {
-    server.middlewares.use(localProjectMiddleware(root));
+    server.middlewares.use(localProjectMiddleware(root, revealFolder, runTool, poses));
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const changed = (file: string) => {
       const name = variantProject(file);
