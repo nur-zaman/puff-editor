@@ -18,7 +18,8 @@ export { cacheFile, type CacheKind };
 
 /** Which caches a media entry needs: Speaker-capable audio gets lip sync, loudness and peaks; undecodable video a proxy. */
 export function neededCaches(entry: MediaEntry): CacheKind[] {
-  if (entry.kind === 'audio') return rhubarbAvailable() ? ['lipsync', 'loudness', 'peaks'] : ['loudness', 'peaks'];
+  // lip sync is needed even without Rhubarb: its job then fails, naming Rhubarb and how to install it
+  if (entry.kind === 'audio') return ['lipsync', 'loudness', 'peaks'];
   if (entry.kind === 'video' && entry.proxy) return ['proxy'];
   return [];
 }
@@ -41,12 +42,15 @@ export function safeName(name: string) {
   return (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem) ? `${stem}_` : stem) + ext;
 }
 
+/** Lip sync can't be made because Rhubarb isn't installed. */
+export class RhubarbMissing extends MissingToolError {}
+
 export class MediaPipeline {
   private running = new Map<string, Promise<void>>();
   private imports = new Map<string, Promise<unknown>>();
   private lipsyncGeneration = new Map<string, number>();
   /** The last failure of each cache job (episodeDir, sha, kind), until it succeeds. */
-  private failures = new Map<string, string>();
+  private failures = new Map<string, { message: string; rhubarb: boolean }>();
   constructor(private onProgress: (episodeDir: string, event: Parameters<Progress>[0]) => void = () => undefined) {}
 
   /**
@@ -102,20 +106,16 @@ export class MediaPipeline {
     for (const entry of entries) for (const kind of neededCaches(entry)) if (!only || only.includes(kind)) jobs.push(this.ensure(episodeDir, entry, kind));
     // one failing cache doesn't stop the others; the errors are reported together, each once
     const failed = (await Promise.allSettled(jobs)).flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []);
-    return [...new Set([...this.lipsyncMissing(entries, only), ...failed])];
-  }
-
-  /** Without Rhubarb, Speaker audio gets no lip sync: that is reported rather than skipped silently. */
-  private lipsyncMissing(entries: MediaEntry[], only?: readonly CacheKind[]) {
-    return (!only || only.includes('lipsync')) && entries.some(e => e.kind === 'audio') && !rhubarbAvailable() ? [missingToolMessage('rhubarb')] : [];
+    return [...new Set(failed)];
   }
 
   /** Why caches of these media entries are missing: a missing tool, or the last failure of a cache job. */
   errors(episodeDir: string, media: Iterable<MediaEntry>) {
-    const entries = [...media], out = this.lipsyncMissing(entries);
-    for (const entry of entries) for (const kind of neededCaches(entry)) {
+    const out: string[] = [];
+    for (const entry of media) for (const kind of neededCaches(entry)) {
       const failure = this.failures.get(this.key(episodeDir, entry, kind));
-      if (failure) out.push(failure);
+      // a missing Rhubarb that has been installed since is no longer a reason
+      if (failure && !(failure.rhubarb && rhubarbAvailable())) out.push(failure.message);
     }
     return [...new Set(out)];
   }
@@ -149,7 +149,7 @@ export class MediaPipeline {
       (error: Error) => {
         // a missing tool is the same message for every file; any other failure names its file
         const message = error instanceof MissingToolError ? error.message : `${entry.file}: ${error.message}`;
-        this.failures.set(key, message);
+        this.failures.set(key, { message, rhubarb: error instanceof RhubarbMissing });
         throw new Error(message);
       },
     ).finally(() => this.running.delete(key));
@@ -170,6 +170,7 @@ export class MediaPipeline {
       const pct = Math.floor(value * 100);
       if (pct !== last) { last = pct; this.onProgress(episodeDir, { sha256: sha, step, value: pct / 100 }); }
     };
+    if (kind === 'lipsync' && !rhubarbAvailable()) throw new RhubarbMissing(missingToolMessage('rhubarb'));
     progress(kind, 0);
     if (kind === 'lipsync') {
       const cues = await lipsync(source, episodeDir, v => progress('lipsync', v));

@@ -6,12 +6,20 @@ import { fileURLToPath } from 'node:url';
 
 export { RHUBARB_VERSION } from '../../media/cache-files';
 const appRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
+/** Where `npm run setup`, start.bat and the Install Rhubarb action put Rhubarb. */
+export const defaultRhubarb = join(appRoot, 'vendor', 'rhubarb', process.platform === 'win32' ? 'rhubarb.exe' : 'rhubarb');
 export const tools = {
   ffmpeg: process.env.PUFF_FFMPEG || 'ffmpeg',
   ffprobe: process.env.PUFF_FFPROBE || 'ffprobe',
-  rhubarb: process.env.PUFF_RHUBARB || join(appRoot, 'vendor', 'rhubarb', process.platform === 'win32' ? 'rhubarb.exe' : 'rhubarb'),
+  rhubarb: process.env.PUFF_RHUBARB || defaultRhubarb,
 };
 export const rhubarbAvailable = () => existsSync(tools.rhubarb);
+const samePath = (a: string, b: string) => process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
+/** The app may install Rhubarb itself only into vendor/rhubarb: PUFF_RHUBARB unset, or set to that path. */
+export const rhubarbInstallable = () => {
+  const set = process.env.PUFF_RHUBARB;
+  return (!set || samePath(set, defaultRhubarb)) && samePath(tools.rhubarb, defaultRhubarb);
+};
 
 export type ToolName = keyof typeof tools;
 const TOOL_ENV: Record<ToolName, string> = { ffmpeg: 'PUFF_FFMPEG', ffprobe: 'PUFF_FFPROBE', rhubarb: 'PUFF_RHUBARB' };
@@ -20,13 +28,15 @@ const TOOL_ENV: Record<ToolName, string> = { ffmpeg: 'PUFF_FFMPEG', ffprobe: 'PU
 export function missingToolMessage(name: ToolName) {
   const env = TOOL_ENV[name], set = process.env[env];
   if (name === 'rhubarb') {
-    return set
-      ? `Rhubarb was not found at ${env}=${set}, so lip sync can't be made. Point ${env} at rhubarb.exe, or unset it and run npm run setup (or start.bat) to fetch Rhubarb into vendor/rhubarb.`
-      : `Rhubarb was not found at ${tools.rhubarb}, so lip sync can't be made. Run npm run setup (or start.bat) to fetch it, or set ${env} to rhubarb.exe.`;
+    return rhubarbInstallable()
+      ? `Rhubarb was not found at ${tools.rhubarb}, so lip sync can't be made. To install it, run \`npm run setup\`, or start.bat (or use Install Rhubarb in the editor).`
+      : `Rhubarb was not found at ${env}=${set}, so lip sync can't be made. Point ${env} at rhubarb.exe, or unset it and install Rhubarb into vendor/rhubarb: run \`npm run setup\`, or start.bat.`;
   }
+  // the app doesn't install ffmpeg (its licence and size): the README lists it as a prerequisite
+  const prerequisite = 'ffmpeg (with ffprobe) is a prerequisite: see "Running it" in the README.';
   return set
-    ? `${name} was not found at ${env}=${set}. Point ${env} at ${name}${process.platform === 'win32' ? '.exe' : ''}, or unset it to use ${name} from PATH.`
-    : `${name} was not found on PATH. Install ffmpeg (it includes ffprobe) and put it on PATH, or set ${env} to the full path of ${name}.`;
+    ? `${name} was not found at ${env}=${set}. Point ${env} at ${name}${process.platform === 'win32' ? '.exe' : ''}, or unset it to use ${name} from PATH. ${prerequisite}`
+    : `${name} was not found on PATH. Install ffmpeg and put it on PATH, or set ${env} to the full path of ${name}. ${prerequisite}`;
 }
 
 /** A tool that failed to start or exited with an error; its message is meant for the user. */

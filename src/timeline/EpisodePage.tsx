@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from '../app/router';
 import { loadCharacter, loadEpisodeData, loadSpeakerCache, type EpisodeData } from './data';
 import { Editor } from './Editor';
+import { isRhubarbMissing, MediaErrors } from './MediaErrors';
 import './timeline.css';
 
 export function EpisodePage({ episodeId }: { episodeId: string }) {
@@ -12,6 +13,8 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
   // why Speaker caches (waveform, loudness, lip sync) can't be made: a missing tool, a failed build
   const [mediaErrors, setMediaErrors] = useState<string[]>([]);
   const [dismissed, setDismissed] = useState(false);
+  // bumped after Rhubarb is installed, so the caches are looked for again
+  const [recheck, setRecheck] = useState(0);
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
@@ -50,7 +53,7 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
     // opening the Episode started preparing its caches, and one that finishes before this stream
     // connects sends its event to nobody: until every Speaker cache is there, it is also looked for
     // every second (for two minutes; a cache that can't be made reports a media error instead)
-    // the server's cache status says which files each track needs (no lip sync without Rhubarb)
+    // the server's cache status says which files each track needs, and why one can't be made
     const started = Date.now();
     let asking = false;
     const poll = setInterval(() => {
@@ -85,7 +88,15 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
         ? { ...d, characters: { ...d.characters, [characterId]: c }, poseVersions: { ...d.poseVersions, [key]: (d.poseVersions?.[key] ?? 0) + 1 } } : d));
     });
     return () => { source.close(); clearInterval(poll); };
-  }, [episodeId, loaded]);
+  }, [episodeId, loaded, recheck]);
+  // Rhubarb was just installed: build the lip sync that was missing, and watch for it again
+  const rebuild = () => {
+    const d = dataRef.current;
+    setMediaErrors(errors => errors.filter(m => !isRhubarbMissing(m)));
+    if (!d) return;
+    void fetch(`/api/episodes/${encodeURIComponent(episodeId)}/prepare`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: d.episode.media }) }).catch(() => undefined);
+    setRecheck(n => n + 1);
+  };
   if (error) return <main className="episode-page error-state"><p><Link href="/">← Home</Link></p><h1>{episodeId}</h1><p role="alert">Could not open this Episode: {error}</p></main>;
   if (!data) return <main className="episode-page loading-state"><p className="muted">Opening {episodeId}…</p></main>;
   if (data.readOnly || data.errors.length) return <main className="episode-page error-state" data-testid="episode-unreadable">
@@ -95,13 +106,7 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
       : <><p role="alert">This episode.json has problems, so the editor cannot open it:</p><ul>{data.errors.slice(0, 20).map((e, i) => <li key={i}><code>{e}</code></li>)}</ul></>}
   </main>;
   return <>
-    {mediaErrors.length > 0 && !dismissed && <div className="banner media-errors" role="alert" data-testid="media-errors">
-      <div>
-        <strong>Some Speaker caches (waveform, loudness, lip sync) can't be made, so their lanes stay empty:</strong>
-        <ul>{mediaErrors.map(m => <li key={m}>{m}</li>)}</ul>
-      </div>
-      <button type="button" onClick={() => setDismissed(true)}>Dismiss</button>
-    </div>}
+    {!dismissed && <MediaErrors errors={mediaErrors} onDismiss={() => setDismissed(true)} onInstalled={rebuild} />}
     <Editor data={data} />
   </>;
 }

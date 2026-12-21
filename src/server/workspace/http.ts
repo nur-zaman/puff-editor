@@ -12,7 +12,8 @@ import { episodeLength } from '../../episode/edits';
 import { validateEpisode } from '../../episode/validate';
 import { RenderQueue } from '../render/queue';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
-import { ToolError } from '../media/tools';
+import { rhubarbAvailable, rhubarbInstallable, ToolError } from '../media/tools';
+import { installRhubarb } from '../../../tools/fetch-rhubarb.mjs';
 import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
@@ -36,7 +37,10 @@ export interface WorkspaceServerOptions {
   appRoot?: string;
   /** Frames per render segment (spec §11: 1800); smaller only for checks. */
   segmentFrames?: number;
+  /** Test-only overrides of the Install Rhubarb download (a stubbed fetch, a scratch target). */
+  rhubarbInstall?: Pick<InstallOptions, 'fetch' | 'sha256' | 'target'>;
 }
+type InstallOptions = NonNullable<Parameters<typeof installRhubarb>[0]>;
 
 export function createWorkspaceServer(root: string, options: WorkspaceServerOptions = {}) {
   root = resolve(root);
@@ -58,6 +62,29 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
   // render events go to every open tab after each batch of frames: they leave out the Episode snapshot
   renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames });
   const queue = renders;
+  // Install Rhubarb (#76): the fetch-rhubarb script's own download, sha256 check and unpack, into
+  // vendor/rhubarb only; one install at a time, progress as events
+  let installing: Promise<void> | null = null;
+  const toolStatus = () => ({ rhubarb: { available: rhubarbAvailable(), installable: rhubarbInstallable(), installing: !!installing } });
+  const installRhubarbNow = () => installing ??= (async () => {
+    let last = -1;
+    try {
+      await installRhubarb({
+        ...options.rhubarbInstall,
+        onProgress: p => {
+          if (p.phase === 'unpack') { events.send('rhubarb-install', { state: 'unpacking' }); return; }
+          const pct = p.total ? Math.floor(100 * p.received / p.total) : -1;
+          if (pct !== last) { last = pct; events.send('rhubarb-install', { state: 'downloading', received: p.received, total: p.total }); }
+        },
+        log: line => console.log(`[workspace] ${line}`),
+      });
+      events.send('rhubarb-install', { state: 'done' });
+    } catch (error) {
+      console.error('[workspace] Installing Rhubarb failed:', error);
+      events.send('rhubarb-install', { state: 'failed', error: (error as Error).message });
+      throw new StoreError(502, `Installing Rhubarb failed: ${(error as Error).message}. Run \`npm run setup\`, or start.bat, to see the full output.`);
+    } finally { installing = null; }
+  })();
   const swept = new Set<string>();
   const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.root); });
 
@@ -260,6 +287,15 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         json(200, { trashedTo }); return true;
       }
       if ((p = route('POST', 'trash/empty'))) { await store.emptyTrash(); json(200, { emptied: true }); return true; }
+
+      // External tools
+      if ((p = route('GET', 'tools'))) { json(200, toolStatus()); return true; }
+      if ((p = route('POST', 'tools/rhubarb/install'))) {
+        // never downloads to a path the user chose: only into vendor/rhubarb
+        if (!rhubarbInstallable()) throw new StoreError(409, 'PUFF_RHUBARB points somewhere other than vendor/rhubarb, so the app will not install Rhubarb there. Point PUFF_RHUBARB at rhubarb.exe, or unset it and use Install Rhubarb.');
+        await installRhubarbNow();
+        json(200, toolStatus()); return true;
+      }
 
       // Render queue (spec §11): the editor queues jobs, the /render page runs them
       if ((p = route('POST', 'episodes/:/render'))) {
