@@ -5,9 +5,9 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { updateAvatar } from '../episode/edits';
 import type { Box, Episode, OverlayClip } from '../episode/types';
 import type { Preview } from '../preview/preview';
-import { moveBox, moveLayout, resizeBox, scaleLayout } from '../scene/layout';
+import { cornerFactor, moveBox, moveLayout, resizeBox, scaleLayout } from '../scene/layout';
 
-interface Grip { kind: 'move' | 'scale' | 'box' | 'resize'; avatarId?: string; clipId?: string; h0?: number }
+interface Grip { kind: 'move' | 'scale' | 'box' | 'resize'; avatarId?: string; clipId?: string; w0?: number; h0?: number }
 interface Drag extends Grip { x0: number; y0: number; k: number; base: Episode; draft: Episode | null; live: boolean }
 const DRAG_START_PX = 4;
 /** Whether a drag changed any Layout or box (a drag back to the start commits nothing). */
@@ -61,9 +61,8 @@ export function StageOverlay({ episode, player, frame, editable, target, onTarge
     d.live = true;
     const dx = (event.clientX - d.x0) / d.k, dy = (event.clientY - d.y0) / d.k;
     let next: Episode;
-    const h0 = d.h0 ?? 1;
     if (d.kind === 'move') next = updateAvatar(d.base, d.avatarId!, a => ({ ...a, layout: moveLayout(a.layout, dx, dy) }));
-    else if (d.kind === 'scale') next = updateAvatar(d.base, d.avatarId!, a => ({ ...a, layout: scaleLayout(a.layout, Math.max(0.01, (h0 + dy) / h0)) }));
+    else if (d.kind === 'scale') next = updateAvatar(d.base, d.avatarId!, a => ({ ...a, layout: scaleLayout(a.layout, Math.max(0.01, cornerFactor(d.w0 ?? 1, d.h0 ?? 1, dx, dy))) }));
     else if (d.kind === 'box') next = updateBox(d.base, d.clipId!, b => moveBox(b, dx, dy));
     else next = updateBox(d.base, d.clipId!, b => resizeBox(b, dx, dy));
     d.draft = next;
@@ -85,13 +84,13 @@ export function StageOverlay({ episode, player, frame, editable, target, onTarge
       const index = shown.avatars.findIndex(a => a.id === id), a = shown.avatars[index];
       const r = rect;
       return <div key={id} className={`layout-avatar${index === target ? ' selected' : ''}`} style={pct(r, shown)} data-testid="layout-avatar" data-avatar={id}
-        onPointerDown={e => { onTarget(index); begin(e, { kind: 'move', avatarId: id, h0: r.h }); }} {...handlers}>
+        onPointerDown={e => { onTarget(index); begin(e, { kind: 'move', avatarId: id }); }} {...handlers}>
         {index === target && <>
           <button type="button" className="layout-flip" aria-label={`Flip ${id}`} title="Flip"
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); commit(updateAvatar(episode, id, x => ({ ...x, layout: { ...x.layout, flip: !x.layout.flip } }))); }}>⇋</button>
           <span className="layout-handle" data-testid="layout-scale" aria-label={`Scale ${id}`}
-            onPointerDown={e => begin(e, { kind: 'scale', avatarId: id, h0: r.h })} {...handlers} />
+            onPointerDown={e => begin(e, { kind: 'scale', avatarId: id, w0: r.w, h0: r.h })} {...handlers} />
           <span className="layout-readout">{Math.round(a.layout.x)}, {Math.round(a.layout.y)} · ×{a.layout.scale}{a.layout.flip ? ' · flipped' : ''}</span>
         </>}
       </div>;

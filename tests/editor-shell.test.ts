@@ -1,5 +1,6 @@
 // The Episode editor's shell: header status, menus and shortcuts (spec §8).
 import { describe, expect, test } from 'vitest';
+import { cornerFactor } from '../src/scene/layout';
 import { keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
 
@@ -33,5 +34,19 @@ describe('where a key press lands', () => {
     expect(keyPlace(el('BODY'))).toBe('page');
     expect(keyPlace(el('BUTTON'))).toBe('page');
     expect(keyPlace(null)).toBe('page');
+  });
+});
+
+describe('the Avatar scale handle (#67)', () => {
+  // a 300×600 px Avatar (output px), dragged by 40 px
+  test('right grows it, as down does; left and up shrink it', () => {
+    expect(cornerFactor(300, 600, 40, 0)).toBeCloseTo(340 / 300);
+    expect(cornerFactor(300, 600, 0, 40)).toBeCloseTo(640 / 600);
+    expect(cornerFactor(300, 600, -40, 0)).toBeCloseTo(260 / 300);
+    expect(cornerFactor(300, 600, 0, -40)).toBeCloseTo(560 / 600);
+  });
+  test('a diagonal drag follows the axis that changed more, relative to the size', () => {
+    expect(cornerFactor(300, 600, 40, -40)).toBeCloseTo(340 / 300);
+    expect(cornerFactor(300, 600, -40, 40)).toBeCloseTo(260 / 300);
   });
 });

@@ -183,3 +183,24 @@ test('keyboard only: Tab moves the focus, [ and ] switch the target Avatar, time
   await expect(motions).toHaveCount(2);
   await expect(page.getByRole('button', { name: /^Motion nod at / })).toHaveCount(0);
 });
+
+test('the Avatar scale handle grows the Avatar when dragged right, not only down (#67)', async ({ page }) => {
+  await open(page);
+  await expect.poll(() => page.getByTestId('preview-canvas').getAttribute('data-frame'), { timeout: 30_000 }).toBe('0');
+  const host = page.locator('[data-testid="layout-avatar"][data-avatar="host"]');
+  await host.click({ position: { x: 20, y: 20 } });
+  const scale = page.getByTestId('layout-fields').getByRole('spinbutton', { name: 'Scale', exact: true });
+  await expect(scale).toHaveValue('1');
+  const drag = async (dx: number, dy: number) => {
+    const b = (await host.getByTestId('layout-scale').boundingBox())!;
+    const x = b.x + b.width / 2, y = b.y + b.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    for (let i = 1; i <= 5; i++) await page.mouse.move(x + dx * i / 5, y + dy * i / 5);
+    await page.mouse.up();
+  };
+  await drag(40, 0);
+  await expect.poll(async () => Number(await scale.inputValue())).toBeGreaterThan(1.05);
+  const grown = Number(await scale.inputValue());
+  await drag(-40, 0);
+  await expect.poll(async () => Number(await scale.inputValue())).toBeLessThan(grown - 0.05);
+});
