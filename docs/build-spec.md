@@ -315,8 +315,9 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
   - Drag from the palette onto the matching lane. A drop on the wrong lane is refused with a hint.
   - Double-click a lane.
   - Use a keyboard shortcut.
-  - Right-click a lane for an add menu at the cursor: Motion, Expression range, Pose switch to the next Pose, Mute-mouth range, Overlay or Background.
-- **Right-click on an item:** Delete, or Split at playhead.
+  - Right-click a lane for an add menu at the cursor: Paste here, Motion, Expression range, Pose switch to the next Pose, Mute-mouth range, Overlay or Background.
+- **Right-click on an item:** Copy, Cut, Duplicate, Delete, or Split at playhead.
+- **Copy, cut, paste and duplicate (#69):** the clipboard holds one item, inside the editor. Ctrl+V pastes it at the playhead: a per-Avatar item on the target Avatar's lane, an Overlay on its own Overlay lane, a Background clip on the Background. **Paste here** pastes at the clicked frame, on that row's Avatar or Overlay lane. Ctrl+D duplicates the selected item right after itself on the same lane: a range at its end, a marker 1 s later. The copy keeps every field (fades, intensity, transition, box, source in-point) and gets a fresh id; it is placed by the add rules: an Expression can't start inside another and is clamped to the next, Mute-mouth merges with what it touches, two Pose switches never share a frame (and a Pose switch pastes only onto an Avatar of the same Character), and clips may overlap. Each paste, cut or duplicate is one undo step and selects the new item. The keys never act in a text box or an open menu, and with nothing selected (or nothing copied, for Ctrl+V) they stay the browser's.
 - **Importing Media (ADR 0008):** **Import…** in the palette, or files dropped on the palette, copy the files into the Episode, one undo step each. An image or video dropped on a Background or Overlay lane is imported and placed there as one step. A recording is refused on a lane, with a pointer to Add Avatar. An unused file can be removed from the palette; the file stays in `media/`.
 - **Adding an Avatar (ADR 0008):** **Add Avatar…** opens a dialog: Character, initial Pose (built ones only), Speaker track (required: an unused recording, or import one) and Name. OK is one undo step. The new Avatar goes in the widest free gap of the frame, the others don't move, and its gain is auto-levelled when its loudness arrives (folded into the add's undo step while that is the latest).
 - **Removing an Avatar:** from the Inspector or a right-click on its lanes, one undo step, no confirmation. Its media stays imported.
@@ -343,6 +344,9 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
 | P | Pose switch to the next Pose |
 | S | split selected range at playhead |
 | Delete | delete |
+| Ctrl+C / Ctrl+X | copy / cut the selected item |
+| Ctrl+V | paste at playhead (target Avatar's lane for per-Avatar items, else the item's own lane) |
+| Ctrl+D | duplicate the selected item right after itself |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
 | = / − | zoom around playhead (Ctrl+wheel: around cursor) |
 | \ | fit Episode |

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { avatarRect, builtInPresets, cornerFactor } from '../src/scene/layout';
 import { createEpisode } from '../src/episode/create';
 import type { Avatar } from '../src/episode/types';
-import { keyPlace, POPUP } from '../src/timeline/keys';
+import { clipboardAction, keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
 import { markerWidths, timecode } from '../src/timeline/view';
 
@@ -37,6 +37,18 @@ describe('where a key press lands', () => {
     expect(keyPlace(el('BODY'))).toBe('page');
     expect(keyPlace(el('BUTTON'))).toBe('page');
     expect(keyPlace(null)).toBe('page');
+  });
+  test('Ctrl or Cmd + C, X, V, D copy, cut, paste and duplicate on the page only (#69)', () => {
+    const press = (key: string, o: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = { ctrlKey: true }) =>
+      ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o });
+    expect(['c', 'x', 'v', 'd', 'C'].map(k => clipboardAction(press(k), 'page'))).toEqual(['copy', 'cut', 'paste', 'duplicate', 'copy']);
+    expect(clipboardAction(press('d', { metaKey: true }), 'page')).toBe('duplicate');
+    expect(clipboardAction(press('c', {}), 'page')).toBeNull();
+    expect(clipboardAction(press('c', { ctrlKey: true, shiftKey: true }), 'page')).toBeNull();
+    expect(clipboardAction(press('v', { ctrlKey: true, altKey: true }), 'page')).toBeNull();
+    expect(clipboardAction(press('z'), 'page')).toBeNull();
+    expect(clipboardAction(press('c'), 'typing')).toBeNull();
+    expect(clipboardAction(press('v'), 'popup')).toBeNull();
   });
 });
 

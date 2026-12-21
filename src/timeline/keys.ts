@@ -16,3 +16,21 @@ export function keyPlace(target: KeyTarget | null | undefined): 'typing' | 'popu
   if (target.closest?.(POPUP)) return 'popup';
   return 'page';
 }
+
+export type ClipboardAction = 'copy' | 'cut' | 'paste' | 'duplicate';
+interface KeyPress { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }
+
+/**
+ * Ctrl (or Cmd) + C, X, V or D on the page: copy, cut, paste or duplicate timeline items. Never in a
+ * text box or an open menu or popup form, whose keys are their own; null for any other key.
+ */
+export function clipboardAction(e: KeyPress, place: ReturnType<typeof keyPlace>): ClipboardAction | null {
+  if (place !== 'page' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return null;
+  switch (e.key.toLowerCase()) {
+    case 'c': return 'copy';
+    case 'x': return 'cut';
+    case 'v': return 'paste';
+    case 'd': return 'duplicate';
+    default: return null;
+  }
+}

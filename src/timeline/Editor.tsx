@@ -11,7 +11,7 @@ import type { Episode, MediaEntry } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
-import { keyPlace } from './keys';
+import { clipboardAction, keyPlace } from './keys';
 import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
@@ -23,8 +23,8 @@ import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
 import {
-  addClip, addExpression, addMotion, addMute, addPoseSwitch, commitNormalize, deleteItem, DEFAULT_RANGE_FRAMES, isRange, itemSpan,
-  moveItem, nextPoseAt, resizeItem, snap, snapTargets, splitItem, updateItem, type Added, type ItemRef,
+  addClip, addExpression, addMotion, addMute, addPoseSwitch, commitNormalize, copyItem, deleteItem, DEFAULT_RANGE_FRAMES, duplicateItem, isRange, itemSpan,
+  moveItem, nextPoseAt, pasteItem, resizeItem, snap, snapTargets, splitItem, updateItem, type Added, type Copied, type ItemRef, type PasteWhere,
 } from './edit';
 import { Inspector } from './Inspector';
 import { editPoints, GROUPS, itemTicks, stepEditPoint, type GroupKind, type LaneRow } from './lanes';
@@ -403,6 +403,9 @@ export function Editor({ data, onDocument }: {
       const span = itemSpan(doc, ref);
       const canSplit = !!span && isRange(ref.kind) && playhead > span.start && playhead < span.end;
       setMenu({ x: e.clientX, y: e.clientY, items: [
+        { label: 'Copy', run: () => { copy(ref); } },
+        { label: 'Cut', disabled: !editable, run: () => cut(ref) },
+        { label: 'Duplicate', disabled: !editable, run: () => duplicate(ref) },
         { label: 'Delete', disabled: !editable, run: () => remove(ref) },
         { label: 'Split at playhead', disabled: !editable || !canSplit, run: () => split(ref) },
       ] });
@@ -417,6 +420,7 @@ export function Editor({ data, onDocument }: {
       const owner = row.avatarId;
       setMenu({ x: e.clientX, y: e.clientY, items: [
         ...(owner ? [{ label: `Remove ${names[owner] ?? 'Avatar'}`, disabled: !editable, run: () => removeAvatarById(owner) }] : []),
+        { label: 'Paste here', disabled: !editable || !clipboard, run: () => paste(frame, { avatarId: row.avatarId, lane: row.group === 'overlays' ? row.lane : undefined }) },
         { label: 'Motion', disabled: !editable || noAvatar, run: () => add('motion', where, frame) },
         { label: 'Expression range', disabled: !editable || noAvatar, run: () => add('expression', where, frame) },
         { label: 'Pose switch to the next Pose', disabled: !editable || noAvatar, run: () => add('pose', where, frame) },
@@ -458,6 +462,21 @@ export function Editor({ data, onDocument }: {
     if (!created) { setHint('The playhead is not inside that range.'); return; }
     commit(next);
   };
+  // ---- copy, cut, paste, duplicate (#69): the clipboard lives in the editor; each edit is one undo step ----
+  const [clipboard, setClipboard] = useState<Copied | null>(null);
+  const copy = (ref: ItemRef) => { const c = copyItem(doc, ref); if (c) setClipboard(c); return c; };
+  const cut = (ref: ItemRef) => { if (!editable) { setHint('This tab is read-only.'); return; } if (copy(ref)) remove(ref); };
+  /** Pastes at `frame`: per-Avatar items on the given Avatar (else the target Avatar), Overlays on their lane. */
+  const paste = (frame: number, where: PasteWhere = {}) => {
+    if (!editable) { setHint('This tab is read-only.'); return; }
+    if (!clipboard) { setHint('Copy an item first (Ctrl+C).'); return; }
+    const avatarId = where.avatarId ?? targetAvatar?.id ?? null;
+    apply(pasteItem(doc, clipboard, frame, { avatarId, lane: where.lane }));
+  };
+  const duplicate = (ref: ItemRef) => {
+    if (!editable) { setHint('This tab is read-only.'); return; }
+    apply(duplicateItem(doc, ref));
+  };
 
   // ---- shortcuts (spec §8) ----
   useEffect(() => {
@@ -466,6 +485,16 @@ export function Editor({ data, onDocument }: {
       const place = keyPlace(t);
       const typing = place === 'typing';
       const k = e.key.toLowerCase();
+      const action = clipboardAction(e, place);
+      // with no item to act on, Ctrl+C, X, V and D stay the browser's (copying page text, say)
+      if (action && (action === 'paste' ? clipboard : selection)) {
+        e.preventDefault();
+        if (action === 'copy') copy(selection!);
+        else if (action === 'cut') cut(selection!);
+        else if (action === 'duplicate') duplicate(selection!);
+        else paste(playhead);
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         if (e.altKey || typing) return;
         if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
