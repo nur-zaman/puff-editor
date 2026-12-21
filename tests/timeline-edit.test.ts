@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createEpisode } from '../src/episode/create';
+import { validateEpisode } from '../src/episode/validate';
 import type { Avatar, Episode } from '../src/episode/types';
-import { addClip, addExpression, addMotion, addMute, addPoseSwitch, commitNormalize, deleteItem, itemSpan, moveItem, nextPoseAt, resizeItem, snap, snapTargets, splitItem, updateItem } from '../src/timeline/edit';
+import { addClip, addExpression, defaultBox, addMotion, addMute, addPoseSwitch, commitNormalize, deleteItem, itemSpan, moveItem, nextPoseAt, resizeItem, snap, snapTargets, splitItem, updateItem } from '../src/timeline/edit';
 
 const avatar = (o: Partial<Avatar> = {}): Avatar => ({ id: 'a', characterId: 'c', initialPoseId: 'sit', seed: 1, idleMotions: true, listeningReactions: true,
   speaker: { media: 'm', volumeDb: 0 }, layout: { x: 0, y: 0, scale: 1, flip: false }, motions: [], expressions: [], poseSwitches: [], muteMouth: [], ...o });
@@ -42,6 +43,27 @@ describe('adding items', () => {
     expect(second.episode.overlays[1][0]).toMatchObject({ start: 0, end: 90 });
     expect(addClip(e, { kind: 'background' }, 'vid', 10).episode.background[0]).toMatchObject({ start: 10, end: 100 });
     expect(addClip(e, { kind: 'background' }, 'm', 10).error).toBeTruthy();
+  });
+
+  it('gives a palette Overlay a default box, so the Episode stays valid (#61)', () => {
+    const e = episode();
+    e.media.logo = { file: 'logo.png', kind: 'image', sha256: 'l', durationFrames: 0, width: 600, height: 200 };
+    e.media.big = { file: 'big.png', kind: 'image', sha256: 'b', durationFrames: 0, width: 3840, height: 1080 };
+    // a small logo keeps its own size, centred
+    expect(defaultBox(e, 'logo')).toEqual({ x: 660, y: 440, w: 600, h: 200 });
+    // a large image shrinks to fit half the frame, keeping its aspect
+    expect(defaultBox(e, 'big')).toEqual({ x: 480, y: 405, w: 960, h: 270 });
+    // no known size: a frame-shaped box at half size
+    expect(defaultBox(e, 'vid')).toEqual({ x: 480, y: 270, w: 960, h: 540 });
+    const added = addClip(e, { kind: 'overlay', lane: 0 }, 'logo', 0);
+    expect(added.episode.overlays[0][0]).toMatchObject({ placement: 'above', box: { x: 660, y: 440, w: 600, h: 200 } });
+    expect(validateEpisode(added.episode)).toEqual([]);
+    // a cutaway switched back to a boxed placement gets a box again
+    const ref = added.ref!;
+    const cut = updateItem(added.episode, ref, { placement: 'cutaway', box: undefined });
+    const back = updateItem(cut, ref, { placement: 'behind' });
+    expect(back.overlays[0][0]).toMatchObject({ placement: 'behind', box: { w: 600, h: 200 } });
+    expect(validateEpisode(back)).toEqual([]);
   });
 
   it('the next Pose follows the one showing at the frame, wrapping', () => {

@@ -231,6 +231,22 @@ test('inspector: item properties, Avatar settings with Re-level, and the gate as
   expect(doc.gate.bleedMarginDb).toBe(Number(moved!.split(' ')[0]));
 });
 
+test('an Overlay dropped from the palette gets a centred box, shows its handles and saves (#61)', async ({ page }) => {
+  await open(page);
+  const palette = page.getByRole('complementary', { name: 'Palette' });
+  const target = lane(page, 'overlays:0'), box = (await target.boundingBox())!;
+  await palette.locator('h2:text-is("Overlays") + ul').getByText('logo.png', { exact: true })
+    .dragTo(target, { targetPosition: { x: (await xOf(page, 1000)) - box.x, y: box.height / 2 } });
+  await expect(items(page, 'overlays:0', 'overlay')).toHaveCount(2);
+  // the logo (400×200) keeps its size, centred in the 1920×1080 frame; the preview offers its handles
+  await playheadTo(page, 1020);
+  await expect(page.getByTestId('layout-box')).toHaveCount(1);
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  const added = saved().overlays[0].find((c: { id: string }) => c.id !== 'o1');
+  expect(added).toMatchObject({ media: 'i1', placement: 'above', box: { x: 760, y: 440, w: 400, h: 200 } });
+});
+
 test('autosave, explicit save, restoring an autosave, and a read-only second tab', async ({ page, context }) => {
   await open(page);
   await page.keyboard.press('m');
