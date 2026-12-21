@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -222,6 +222,15 @@ describe('hot-reload', () => {
       while (!text.includes('pose-changed') && Date.now() < until) text += new TextDecoder().decode((await reader.read()).value);
       expect(text).toContain('event: pose-changed');
       expect(text).toContain('"poseId":"standing"');
+      // the Library folder deleted and recreated (a restore, a test reset): hot-reload keeps working
+      rmSync(join(live.root, 'library'), { recursive: true, force: true });
+      await new Promise(done => setTimeout(done, POSE_DEBOUNCE_MS + 200));
+      text = '';
+      mkdirSync(join(live.root, 'library/characters/sam/poses/sitting'), { recursive: true });
+      setTimeout(() => writeFileSync(join(live.root, 'library/characters/sam/poses/sitting/rig.json'), '{}'), 200);
+      const again = Date.now() + 5000;
+      while (!text.includes('"poseId":"sitting"') && Date.now() < again) text += new TextDecoder().decode((await reader.read()).value);
+      expect(text).toContain('"characterId":"sam","poseId":"sitting"');
       await reader.cancel();
     } finally { live.close(); server.closeAllConnections(); server.close(); }
   });

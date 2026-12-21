@@ -1,7 +1,8 @@
 // The zoomed timeline (spec §8): a ruler, then lanes grouped by item kind with one sub-row per
 // Avatar. Editable lanes are DOM, windowed to the visible frames; voice and lip sync are canvas.
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { Avatar, Clip, Episode } from '../episode/types';
+import type { ItemRef } from './edit';
 import type { Derived, EpisodeData } from './data';
 import { avatarColor, poseColor } from './draw';
 import { LipsyncLane, WaveLane } from './canvas';
@@ -9,16 +10,31 @@ import { GROUPS, laneRows, poseLane, type GroupKind, type LaneRow } from './lane
 import { frameToX, rulerTicks, visibleFrames, type View } from './view';
 
 export const HEADER_WIDTH = 168;
-export type Selection = { kind: 'motion' | 'expression' | 'pose' | 'mute'; avatarId: string; id: string } | { kind: 'overlay' | 'background'; lane: number; id: string } | null;
+export type Selection = ItemRef | null;
+export type GestureMode = 'move' | 'start' | 'end';
+
+/** What the page does with pointer, menu and drop events on lanes and items (spec §8 Interactions). */
+export interface Interact {
+  editable: boolean;
+  select(ref: Selection): void;
+  itemDown(e: ReactPointerEvent, ref: ItemRef, mode: GestureMode): void;
+  itemMenu(e: ReactMouseEvent, ref: ItemRef): void;
+  laneDouble(row: LaneRow, frame: number): void;
+  laneMenu(e: ReactMouseEvent, row: LaneRow, frame: number): void;
+  laneDrop(e: ReactDragEvent, row: LaneRow, frame: number): void;
+}
 
 interface Props {
-  data: EpisodeData; derived: Derived; view: View; playhead: number; collapsed: ReadonlySet<GroupKind>; names: Record<string, string>;
-  selection: Selection; onSelect: (s: Selection) => void; onToggle: (g: GroupKind) => void; onSeek: (frame: number) => void;
+  data: EpisodeData; episode: Episode; derived: Derived; view: View; playhead: number; marks: { in: number | null; out: number | null };
+  collapsed: ReadonlySet<GroupKind>; names: Record<string, string>;
+  selection: Selection; interact: Interact; onToggle: (g: GroupKind) => void; onSeek: (frame: number) => void;
   onWheel: (e: WheelEvent, x: number) => void;
 }
 
-export function Timeline({ data, derived, view, playhead, collapsed, names, selection, onSelect, onToggle, onSeek, onWheel }: Props) {
-  const { episode } = data;
+const frameAt = (e: { clientX: number; currentTarget: Element }, view: View) => view.start + (e.clientX - e.currentTarget.getBoundingClientRect().left) / view.pxPerFrame;
+const onItem = (target: EventTarget) => !!(target as Element).closest?.('[data-item]');
+
+export function Timeline({ data, episode, derived, view, playhead, marks, collapsed, names, selection, interact, onToggle, onSeek, onWheel }: Props) {
   const rows = laneRows(episode, collapsed, a => names[a.id] ?? a.id);
   const lanesRef = useRef<HTMLDivElement>(null);
   // wheel needs preventDefault (sideways scroll, Ctrl+wheel zoom), so it is a native listener
@@ -44,6 +60,9 @@ export function Timeline({ data, derived, view, playhead, collapsed, names, sele
         onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); scrub(e); }}
         onPointerMove={e => { if (e.buttons & 1) scrub(e); }}>
         {rulerTicks(view).map(t => <span key={t.frame} className="tick" style={{ left: frameToX(view, t.frame) }}>{t.label}</span>)}
+        {marks.in !== null && marks.out !== null && marks.out > marks.in && <div className="io-range" style={{ left: frameToX(view, marks.in), width: (marks.out - marks.in) * view.pxPerFrame }} data-testid="io-range" />}
+        {marks.in !== null && <span className="io-mark in" style={{ left: frameToX(view, marks.in) }} title="In">I</span>}
+        {marks.out !== null && <span className="io-mark out" style={{ left: frameToX(view, marks.out) }} title="Out">O</span>}
       </div>
     </div>
     <div className="lanes">
@@ -55,8 +74,13 @@ export function Timeline({ data, derived, view, playhead, collapsed, names, sele
           </button>}
           {!row.summary && row.label && <span className="sub-label" style={row.avatarId ? { color: avatarColor(episode.avatars.findIndex(a => a.id === row.avatarId)) } : undefined}>{row.label}</span>}
         </div>
-        <div className="lane" style={{ width: view.width }}>
-          <LaneContent row={row} data={data} derived={derived} view={view} selection={selection} onSelect={onSelect} />
+        <div className="lane" style={{ width: view.width }}
+          onPointerDown={e => { if (e.button === 0 && !onItem(e.target)) interact.select(null); }}
+          onDoubleClick={e => { if (!row.summary && !onItem(e.target)) interact.laneDouble(row, frameAt(e, view)); }}
+          onContextMenu={e => { if (onItem(e.target)) return; e.preventDefault(); if (!row.summary) interact.laneMenu(e, row, frameAt(e, view)); }}
+          onDragOver={e => { if (interact.editable && !row.summary) e.preventDefault(); }}
+          onDrop={e => { e.preventDefault(); if (!row.summary) interact.laneDrop(e, row, frameAt(e, view)); }}>
+          <LaneContent row={row} data={data} episode={episode} derived={derived} view={view} selection={selection} interact={interact} />
         </div>
       </div>)}
       <div className="playhead" style={{ left: HEADER_WIDTH + playX, display: playX < 0 || playX > view.width ? 'none' : undefined }} data-testid="playhead" />
@@ -65,16 +89,37 @@ export function Timeline({ data, derived, view, playhead, collapsed, names, sele
 }
 
 const within = (view: View, start: number, end: number) => { const { from, to } = visibleFrames(view); return end >= from && start <= to; };
-function Range({ view, start, end, className, style, label, selected, onClick, testId }: {
-  view: View; start: number; end: number; className: string; style?: CSSProperties; label: ReactNode; selected?: boolean; onClick?: () => void; testId?: string;
+/** A range item: drag the body to move it, its edges to resize it; right-click for its menu. */
+function Range({ view, start, end, className, style, shape, label, selected, testId, item, interact }: {
+  view: View; start: number; end: number; className: string; style?: CSSProperties; label: ReactNode; selected?: boolean; testId?: string;
+  /** A drawn shape behind the label (Expression fades): clipped itself, so the item's edges stay grabbable. */
+  shape?: CSSProperties;
+  item?: ItemRef; interact?: Interact;
 }) {
   const x0 = frameToX(view, start), x1 = frameToX(view, end);
-  return <div className={`item ${className}${selected ? ' selected' : ''}`} data-testid={testId} title={typeof label === 'string' ? label : undefined}
-    style={{ left: x0, width: Math.max(2, x1 - x0), ...style }} onClick={onClick}><span className="item-label">{label}</span></div>;
+  const live = item && interact;
+  return <div className={`item ${className}${selected ? ' selected' : ''}`} data-testid={testId} data-item={live ? item.id : undefined} title={typeof label === 'string' ? label : undefined}
+    style={{ left: x0, width: Math.max(2, x1 - x0), ...style }}
+    onPointerDown={live ? e => { if (e.button === 0) interact.itemDown(e, item, 'move'); } : undefined}
+    onContextMenu={live ? e => { e.preventDefault(); interact.itemMenu(e, item); } : undefined}>
+    {shape && <span className="shape" style={shape} />}
+    {live && interact.editable && <>
+      <span className="edge start" data-edge="start" onPointerDown={e => { if (e.button === 0) { e.stopPropagation(); interact.itemDown(e, item, 'start'); } }} />
+      <span className="edge end" data-edge="end" onPointerDown={e => { if (e.button === 0) { e.stopPropagation(); interact.itemDown(e, item, 'end'); } }} />
+    </>}
+    <span className="item-label">{label}</span>
+  </div>;
+}
+/** A marker item (Motion, Pose switch): drag to move; right-click for its menu. */
+function markerHandlers(item: ItemRef, interact: Interact) {
+  return {
+    'data-item': item.id,
+    onPointerDown: (e: ReactPointerEvent) => { if (e.button === 0) interact.itemDown(e, item, 'move'); },
+    onContextMenu: (e: ReactMouseEvent) => { e.preventDefault(); interact.itemMenu(e, item); },
+  };
 }
 
-function LaneContent({ row, data, derived, view, selection, onSelect }: { row: LaneRow; data: EpisodeData; derived: Derived; view: View; selection: Selection; onSelect: (s: Selection) => void }) {
-  const { episode } = data;
+function LaneContent({ row, data, episode, derived, view, selection, interact }: { row: LaneRow; data: EpisodeData; episode: Episode; derived: Derived; view: View; selection: Selection; interact: Interact }) {
   const index = episode.avatars.findIndex(a => a.id === row.avatarId);
   const avatar: Avatar | undefined = episode.avatars[index];
   const color = avatarColor(index < 0 ? 0 : index);
@@ -90,14 +135,14 @@ function LaneContent({ row, data, derived, view, selection, onSelect }: { row: L
     case 'lipsync': return <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} />;
     case 'motions': return <>{avatar!.motions.filter(m => within(view, m.at, m.at)).map(m =>
       <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color }} data-testid="motion"
-        onClick={() => onSelect({ kind: 'motion', avatarId: avatar!.id, id: m.id })}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
+        {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
     case 'expressions': return <>{avatar!.expressions.filter(x => within(view, x.start, x.end)).map(x => {
       // fades drawn as ramps at both ends of the range
       const w = Math.max(2, (x.end - x.start) * view.pxPerFrame);
       const fi = Math.min(w / 2, x.fadeInFrames * view.pxPerFrame), fo = Math.min(w / 2, x.fadeOutFrames * view.pxPerFrame);
       const clip = `polygon(0 100%, ${fi}px 0, ${w - fo}px 0, 100% 100%)`;
       return <Range key={x.id} view={view} start={x.start} end={x.end} className="expression" testId="expression" label={x.expr}
-        style={{ background: color, clipPath: clip, paddingLeft: fi }} selected={isSel('expression', x.id)} onClick={() => onSelect({ kind: 'expression', avatarId: avatar!.id, id: x.id })} />;
+        style={{ paddingLeft: fi }} shape={{ background: color, clipPath: clip }} selected={isSel('expression', x.id)} item={{ kind: 'expression', avatarId: avatar!.id, id: x.id }} interact={interact} />;
     })}</>;
     case 'pose': {
       const character = data.characters[avatar!.characterId];
@@ -111,15 +156,15 @@ function LaneContent({ row, data, derived, view, selection, onSelect }: { row: L
           className={s.fadeTo ? 'pose-fade' : 'pose-held'} label={s.fadeTo || s.start > 0 ? '' : name(s.poseId)}
           style={{ background: s.fadeTo ? `linear-gradient(to right, ${poseColor(order(s.poseId))}, ${poseColor(order(s.fadeTo))})` : poseColor(order(s.poseId)) }} />)}
         {markers.filter(m => within(view, m.at, m.at)).map(m => <div key={m.id} className={`marker pose-switch${m.error ? ' error' : ''}${isSel('pose', m.id) ? ' selected' : ''}`} data-testid="pose-switch"
-          title={m.error} style={{ left: frameToX(view, m.at) }} onClick={() => onSelect({ kind: 'pose', avatarId: avatar!.id, id: m.id })}>{m.label}</div>)}
+          title={m.error} style={{ left: frameToX(view, m.at) }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact)}>{m.label}</div>)}
       </>;
     }
     case 'mute': return <>{avatar!.muteMouth.filter(r => within(view, r.start, r.end)).map(r => <Range key={r.id} view={view} start={r.start} end={r.end} className="mute" testId="mute"
-      label="mute" selected={isSel('mute', r.id)} onClick={() => onSelect({ kind: 'mute', avatarId: avatar!.id, id: r.id })} />)}</>;
+      label="mute" selected={isSel('mute', r.id)} item={{ kind: 'mute', avatarId: avatar!.id, id: r.id }} interact={interact} />)}</>;
     case 'overlays': return <>{(episode.overlays[row.lane ?? 0] ?? []).filter(c => within(view, c.start, c.end)).map(c => <Range key={c.id} view={view} start={c.start} end={c.end}
-      className={`clip overlay ${c.placement}`} testId="overlay" label={clipLabel(episode, c, c.placement)} selected={isSel('overlay', c.id)} onClick={() => onSelect({ kind: 'overlay', lane: row.lane ?? 0, id: c.id })} />)}</>;
+      className={`clip overlay ${c.placement}`} testId="overlay" label={clipLabel(episode, c, c.placement)} selected={isSel('overlay', c.id)} item={{ kind: 'overlay', lane: row.lane ?? 0, id: c.id }} interact={interact} />)}</>;
     case 'background': return <>{episode.background.filter(c => within(view, c.start, c.end)).map(c => <Range key={c.id} view={view} start={c.start} end={c.end}
-      className="clip background" testId="background" label={clipLabel(episode, c)} selected={isSel('background', c.id)} onClick={() => onSelect({ kind: 'background', lane: 0, id: c.id })} />)}</>;
+      className="clip background" testId="background" label={clipLabel(episode, c)} selected={isSel('background', c.id)} item={{ kind: 'background', id: c.id }} interact={interact} />)}</>;
   }
   return null;
 }
