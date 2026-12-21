@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Clip decode check</title>
+<style>body{margin:0;background:#222;color:#ddd;font:13px system-ui} pre{padding:8px}</style></head>
+<body>
+<pre id="log">idle</pre>
+<script type="module">
+  import { runClipCheck } from '/src/media/check.ts';
+  window.runClipCheck = url => runClipCheck(url).then(r => { document.getElementById('log').textContent = JSON.stringify(r, null, 2); return r; });
+</script>
+</body>
+</html>

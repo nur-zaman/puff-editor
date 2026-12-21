@@ -14,6 +14,7 @@
     "setup": "node tools/fetch-rhubarb.mjs && node tools/setup-workspace.mjs"
   },
   "dependencies": {
+    "mediabunny": "^1.66.8",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
