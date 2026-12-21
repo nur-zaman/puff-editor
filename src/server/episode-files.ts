@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { renameRetrying } from './rename';
 import { join } from 'node:path';
 import { migrateEpisode } from '../episode/migrate';
 import { validateEpisode } from '../episode/validate';
@@ -29,17 +30,6 @@ export async function readEpisodeFolder(dir: string, which: 'episode' | 'autosav
   const [main, auto] = await Promise.all([mtime(join(dir, EPISODE_FILE)), mtime(join(dir, AUTOSAVE_FILE))]);
   return { episode: loaded.doc, fromVersion: loaded.fromVersion, readOnly: loaded.readOnly,
     autosaveNewer: auto !== null && (main === null || auto > main), errors: loaded.readOnly ? [] : validateEpisode(loaded.doc) };
-}
-
-/** rename() over a file another process briefly holds (antivirus, indexer) fails on Windows: retry. */
-async function renameRetrying(from: string, to: string) {
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(from, to); return; }
-    catch (error) {
-      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      await new Promise(done => setTimeout(done, 50 * 2 ** attempt));
-    }
-  }
 }
 
 async function atomicWrite(path: string, text: string) {
