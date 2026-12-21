@@ -203,9 +203,9 @@ test('a /render tab that stops sending fails its job with a message; Resume keep
   await clearQueue(page);
   await openEditor(page);
   await marks(page, 0, 270);                       // 6 segments
+  const opened = context.waitForEvent('page');
   await queue(page, 'MP4 of I→O range');
-  let render = await context.newPage();
-  await render.goto(`${base}/render`);
+  let render = await opened;
   await expect.poll(async () => (await onlyJob(page))?.segmentsDone.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
   // the tab goes away mid-segment (as a hung or crashed one would): the job fails instead of staying running
   await render.close();
