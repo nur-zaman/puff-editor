@@ -1,6 +1,6 @@
 # Plan: Add Avatar and Media import (#60)
 
-The design is [ADR 0008](../adr/0008-add-avatar-and-import-media.md) (proposed). This plan assumes its recommended options. Steps that depend on an open question are marked with its letter.
+The design is [ADR 0008](../adr/0008-add-avatar-and-import-media.md) (accepted, with every recommended option). Steps that depended on an open question are marked with its letter.
 
 ## Before building: what the stacked PRs change
 

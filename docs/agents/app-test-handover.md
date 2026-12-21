@@ -24,48 +24,17 @@ This is a **testing and reporting** job, not a building job. Don't fix anything 
    - `/rig` is the rig editor. It is out of scope here.
    - `/render` is the render runner tab. It opens by itself when you render.
 
-## Known missing feature: you can't add an Avatar (start here)
+## Build a test Episode (start here)
 
-**Confirmed:** the editor has no way to put a person into an Episode. **New Episode** creates an empty Episode (1920×1080, no Avatars, no media), and nothing in the UI adds:
+Adding Avatars and importing media were built in #60 (ADR 0008). Use real audio (two short WAV or M4A recordings of different people talking, 30–120 s each) and one or two PNG/JPG images:
 
-- **An Avatar.** There is no way to pick a Character and starting Pose and link them to a person.
-- **A Speaker track.** There is no upload or drop for a person's recording, although the server already has `POST /api/episodes/<id>/media?name=<file>`. That route needs the Episode lock, and no UI calls it.
-- **Background and Overlay media.** There is no way to import images or videos. The palette only lists media already in the Episode.
-- **Removing an Avatar** or **replacing its recording.**
+1. On the home page, create an Episode called `handtest`. Its editor opens with no Avatars and an **Add Avatar…** prompt in the timeline.
+2. In the palette, **Import…** both recordings (or drop them on the palette). They appear under Recordings as "unused".
+3. **Add Avatar…**: pick a Character, its initial Pose, one recording as the Speaker track, and a name. Repeat for the second person. Each new Avatar goes in a free gap of the frame; use **Layout ▾ → Side by side** to re-space everyone.
+4. The waveform and lip sync lanes say "Preparing…" until their caches are built, then fill in. The volume is levelled automatically once the loudness is there.
+5. Import the images the same way, or drop one straight on a Background or Overlay lane.
 
-Because of this, a fresh Episode can't be tested at all, since its timeline has no lanes. File this first, as a single issue, "Add Avatar and media import in the Episode editor", with what you saw and the expected flow:
-
-1. Pick a Character and a starting Pose, and drop or choose that person's audio file.
-2. The server copies the file, hashes it, and builds loudness, waveform and lip sync.
-3. The Avatar is placed side by side with the others, and its volume is levelled automatically.
-4. The same import adds images and videos to the palette for Backgrounds and Overlays.
-5. Avatars can be removed and their recordings replaced.
-
-### Workaround so you can test everything else
-
-Build a test Episode by hand. Use real audio (two short WAV or M4A recordings of different people talking, 30–120 s each) and one or two PNG/JPG images. Then:
-
-1. On the home page, create an Episode called `handtest`. Close its editor tab.
-2. Copy the files into `<workspace>/episodes/handtest/media/`.
-3. For each file, get its sha256 and duration:
-   - PowerShell: `(Get-FileHash <file> -Algorithm SHA256).Hash.ToLower()`
-   - Duration: `ffprobe -v error -show_entries format=duration -of csv=p=0 <file>`
-   - `durationFrames` is `ceil(seconds × 30)`. Still images use 0, and need `width` and `height` in px.
-4. Edit `<workspace>/episodes/handtest/episode.json`:
-   - Under `media`, add one entry per file: `"nur": { "file": "media/nur.wav", "kind": "audio", "sha256": "<hash>", "durationFrames": <n> }`. `kind` is `audio`, `video` or `image`.
-   - Under `avatars`, add one entry per person:
-     ```json
-     { "id": "nur-av", "characterId": "my-avatar", "initialPoseId": "default", "seed": 1,
-       "idleMotions": true, "listeningReactions": true,
-       "speaker": { "media": "nur", "volumeDb": 0 },
-       "layout": { "x": 640, "y": 1080, "scale": 1, "flip": false },
-       "motions": [], "expressions": [], "poseSwitches": [], "muteMouth": [] }
-     ```
-     Give the second person `x: 1280` and `flip: true`. Ids must be unique across the whole file, media keys included, so an Avatar can't reuse its media key as its id.
-   - If a second Character exists, use it for the second person. Otherwise both can use `my-avatar`.
-5. Open `/episode/handtest`. The loudness, waveform and lip sync caches should build by themselves, with progress on the timeline. If they don't, that is a finding.
-
-Write down how long this took and every point where you got stuck. That's the evidence for how much the missing feature costs a user.
+Write down how long this took and every point where you got stuck.
 
 ## What to test (Episode editor and timeline)
 
@@ -104,7 +73,7 @@ Work through each area. For every item, note **works / broken / missing / confus
    - Move and resize a boxed Overlay.
    - Layout ▾: save a preset, apply it and delete it.
    - Does lip sync look right on your real audio? Does the listener stay quiet? Note the gate values you'd change.
-8. **Background and Overlay clips** (after you've added image media by hand):
+8. **Background and Overlay clips** (after importing images):
    - Drag images to the Background and Overlay lanes.
    - Try the placements: above, behind, and cutaway.
    - Check loop and hold, and crossfades between Background clips.
@@ -139,5 +108,5 @@ Work through each area. For every item, note **works / broken / missing / confus
    - what you tested, and what you couldn't test and why;
    - the issues you filed, grouped by area and severity;
    - the top 5 problems that would stop a real user making an Episode, in order;
-   - measured numbers: render fps for MP4 and Alpha, the time to build a test Episode by hand, and the cache build time for your recordings;
+   - measured numbers: render fps for MP4 and Alpha, the time to build a test Episode, and the cache build time for your recordings;
    - the gate values you'd suggest, with what you heard.
