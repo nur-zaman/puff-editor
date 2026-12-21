@@ -231,7 +231,8 @@ Ticket: [How do automatic behaviors interact with timeline markers?](https://git
 - **Listening:** an Avatar is listening while it isn't Talking and another Avatar is.
   - **When a turn starts** (someone starts Talking after ≥1.5 s in which no one was), the listener's gaze and head turn toward the **loudest talker's on-screen x** from the Layout, mirrored by flip.
   - The listener releases about 1 s after the talking stops.
-  - **Nods** come from seeded slots every 8–15 s, once the talker has been Talking for ≥3 s. They use the nod's head tracks only, at reduced amplitude, and observe the same ±1 s exclusion around manual Motions and Pose switches.
+  - **Nods** come from seeded slots every 8–15 s, once another Avatar's talk run is ≥3 s old. They use the nod's head tracks only, at reduced amplitude, and observe the same ±1 s exclusion around manual Motions and Pose switches. A nod is dropped if the listener Talks during it.
+  - A **talk run** bridges pauses up to **20 frames (~0.67 s)**: natural pauses between phrases don't end it, and it ends after a longer pause. A nod may fall inside such a short pause. Without bridging, real conversation almost never had a 3 s run, so listeners hardly ever nodded (#107: on a real 76 s conversation, 0.13 nods per listener before and about 3–4 a minute of the other's talking after).
   - Off when `listeningReactions` is false.
 - **Priority:**
   - A manual Motion always wins, and any overlapping auto one-shot is dropped, never queued or cut.

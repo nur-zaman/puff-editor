@@ -10,6 +10,7 @@ export const FPS = 30;
 export const WINDOW_FRAMES = 10 * FPS;
 export const EXCLUSION_FRAMES = FPS;          // ±1 s around manual Motions and Pose switches
 export const NOD_GAIN = 0.5;                  // listening nods: head tracks only, reduced amplitude
+export const NOD_AFTER_FRAMES = 3 * FPS;      // a nod needs the other Avatar's talk run to be this long
 export const STREAM = { blink: 1, glance: 2, breath: 3, tap: 4, idle: 5, idlePick: 6, nod: 7 } as const;
 export const IDLE_IDS = Object.keys(IDLE_MOTIONS);
 
@@ -81,7 +82,7 @@ export interface PlanInput {
   talking: ArrayLike<number | boolean>;
   /** Per Episode frame: this Avatar is listening (not Talking while another Avatar is). */
   listening: ArrayLike<number | boolean>;
-  /** Per Episode frame: frames another Avatar has been Talking continuously (for nods). */
+  /** Per Episode frame: frames since another Avatar's talk run began, short pauses bridged (for nods). */
   otherTalkRun: ArrayLike<number>;
   /** Per Episode frame: listening gaze bias −1..1 toward the talker, or NaN for none. */
   listenBias?: ArrayLike<number>;
@@ -184,8 +185,9 @@ export function buildBehaviorPlan(input: PlanInput): BehaviorPlan {
     const nodFrames = motionFrames('nod');
     for (let w = 0; w * 10 <= lastPlanSec; w++) for (const e of windowEvents(seed, STREAM.nod, w, [0, 8], [8, 15])) {
       const start = toFrame(e.t);
-      if (start < 0 || start >= input.lengthFrames || !truthy(input.listening, start)) continue;
-      if ((input.otherTalkRun[start] ?? 0) < 3 * FPS || blocked(start, nodFrames) || any(input.talking, start, nodFrames)) continue;
+      // inside another Avatar's talk run (short pauses bridged, #107), and not Talking during the nod
+      if (start < 0 || start >= input.lengthFrames) continue;
+      if ((input.otherTalkRun[start] ?? 0) < NOD_AFTER_FRAMES || blocked(start, nodFrames) || any(input.talking, start, nodFrames)) continue;
       auto.push({ id: 'nod', start, frames: nodFrames, manual: false, gain: NOD_GAIN, headOnly: true, noFace: true });
     }
   }
