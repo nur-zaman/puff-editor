@@ -1,5 +1,9 @@
 /** @param {ReturnType<import('./rig.js').createRig>} engine
  * @param {import('../rig/types').Rig} rig */
+// Programs are compiled once per GL context and shared by every Pose drawn in it (the shaders
+// don't depend on the rig: everything rig-specific is a uniform).
+const programCache = new WeakMap();
+
 export function createRenderer(engine, _rig) {
   const { IMG, EYES, MOUTH, CHEEKS } = engine;
   // WebGL2 renderer: textured grid meshes whose vertices are deformed on the CPU,
@@ -195,20 +199,28 @@ export function createRenderer(engine, _rig) {
     return { rect, cols, rows, rest, uv, pos: new Float32Array(rest), tris: new Uint32Array(tris), lines: new Uint32Array(lines) };
   }
 
-  class Renderer {
-    // padTop / padSide: margin around the image, as a share of its height / width. A negative
-    // padTop pushes the top of the image above the canvas (hides a cut-off top edge).
-    constructor(canvas, { padTop = 0, padSide = 0, fit = 'contain' } = {}) {
-      this.pad = { top: padTop, side: padSide };
-      this.fit = fit;
-      const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, antialias: true, alpha: true, preserveDrawingBuffer: true });
-      if (!gl) throw new Error('WebGL2 is not available');
-      this.gl = gl; this.canvas = canvas;
-      this.main = compile(gl, VS, FS);
-      this.line = compile(gl, LINE_VS, LINE_FS);
+  // reference-counted: the last Drawable of a context to go deletes them
+  function programsFor(gl) {
+    if (!programCache.has(gl)) programCache.set(gl, { main: compile(gl, VS, FS), line: compile(gl, LINE_VS, LINE_FS), users: 0 });
+    const entry = programCache.get(gl);
+    entry.users++;
+    return entry;
+  }
+  function releasePrograms(gl) {
+    const entry = programCache.get(gl);
+    if (!entry || --entry.users > 0) return;
+    gl.deleteProgram(entry.main.prog); gl.deleteProgram(entry.line.prog);
+    programCache.delete(gl);
+  }
+
+  // One Pose instance's layers in a shared WebGL2 context. It never clears, resizes or sets the
+  // viewport: the owner (a compositor, or Renderer below) does, and passes the transform.
+  class Drawable {
+    constructor(gl) {
+      this.gl = gl;
+      const { main, line } = programsFor(gl);
+      this.main = main; this.line = line;
       this.layers = [];
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
 
     texture(img) {
@@ -259,10 +271,62 @@ export function createRenderer(engine, _rig) {
         gl.deleteVertexArray(layer.vao);
         for (const buffer of [layer.posBuf, layer.uvBuf, layer.triBuf, layer.lineBuf]) gl.deleteBuffer(buffer);
       }
-      gl.deleteProgram(this.main.prog);
-      gl.deleteProgram(this.line.prog);
       this.layers.length = 0;
+      if (!this.released) { this.released = true; releasePrograms(gl); }
     }
+
+    /** Draws every visible layer with `scale`/`offset` (Pose px → clip space). Blending: premultiplied. */
+    drawLayers(state, scale, offset) {
+      const gl = this.gl, m = this.main;
+      gl.useProgram(m.prog);
+      gl.uniform2fv(m.u.uScale, scale); gl.uniform2fv(m.u.uOffset, offset);
+      gl.uniform1i(m.u.uTex, 0);
+      gl.uniform4fv(m.u.uEyeBox, EYES.flatMap(e => [e.x0, e.x1, 0, 0]));
+      gl.uniform1fv(m.u.uEyeTop, EYES.flatMap(e => e.top));
+      gl.uniform1fv(m.u.uEyeBot, EYES.flatMap(e => e.bot));
+      gl.uniform4fv(m.u.uEyeState, state.eyes);
+      gl.uniform4f(m.u.uMouth, MOUTH.cx, MOUTH.cy, MOUTH.angle, MOUTH.halfLen);
+      gl.uniform4f(m.u.uMouthState, state.mouthOpen, state.mouthForm, MOUTH.bow, 0);
+      gl.uniform4f(m.u.uCheeks, CHEEKS[0][0], CHEEKS[0][1], CHEEKS[1][0], CHEEKS[1][1]);
+      gl.uniform1f(m.u.uCheek, state.cheek);
+      gl.activeTexture(gl.TEXTURE0);
+      for (const L of this.layers) {
+        if (!L.visible || L.overlay) continue;
+        this.drawLayer(L, L.alpha ?? 1);
+      }
+      if (this.original && state.originalAlpha > 0) this.drawLayer(this.original, state.originalAlpha);
+    }
+
+
+    drawLayer(L, alpha) {
+      const gl = this.gl, m = this.main;
+      gl.useProgram(m.prog);
+      gl.bindVertexArray(L.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, L.posBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, L.mesh.pos);
+      gl.bindTexture(gl.TEXTURE_2D, L.tex);
+      gl.uniform4fv(m.u.uRect, L.mesh.rect);
+      gl.uniform1i(m.u.uFace, L.eyeBall !== undefined ? 2 + L.eyeBall : L.face ? 1 : 0);
+      gl.uniform1f(m.u.uAlpha, alpha);
+      gl.drawElements(gl.TRIANGLES, L.mesh.tris.length, gl.UNSIGNED_INT, 0);
+    }
+  }
+
+  // The rig editor's single-avatar canvas: its own context, resized and cleared every draw.
+  class Renderer extends Drawable {
+    // padTop / padSide: margin around the image, as a share of its height / width. A negative
+    // padTop pushes the top of the image above the canvas (hides a cut-off top edge).
+    constructor(canvas, { padTop = 0, padSide = 0, fit = 'contain' } = {}) {
+      const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, antialias: true, alpha: true, preserveDrawingBuffer: true });
+      if (!gl) throw new Error('WebGL2 is not available');
+      super(gl);
+      this.pad = { top: padTop, side: padSide };
+      this.fit = fit;
+      this.canvas = canvas;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+
 
     resize() {
       const c = this.canvas, dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -282,25 +346,7 @@ export function createRenderer(engine, _rig) {
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      const m = this.main;
-      gl.useProgram(m.prog);
-      gl.uniform2fv(m.u.uScale, this.scale); gl.uniform2fv(m.u.uOffset, this.offset);
-      gl.uniform1i(m.u.uTex, 0);
-      gl.uniform4fv(m.u.uEyeBox, EYES.flatMap(e => [e.x0, e.x1, 0, 0]));
-      gl.uniform1fv(m.u.uEyeTop, EYES.flatMap(e => e.top));
-      gl.uniform1fv(m.u.uEyeBot, EYES.flatMap(e => e.bot));
-      gl.uniform4fv(m.u.uEyeState, state.eyes);
-      gl.uniform4f(m.u.uMouth, MOUTH.cx, MOUTH.cy, MOUTH.angle, MOUTH.halfLen);
-      gl.uniform4f(m.u.uMouthState, state.mouthOpen, state.mouthForm, MOUTH.bow, 0);
-      gl.uniform4f(m.u.uCheeks, CHEEKS[0][0], CHEEKS[0][1], CHEEKS[1][0], CHEEKS[1][1]);
-      gl.uniform1f(m.u.uCheek, state.cheek);
-      gl.activeTexture(gl.TEXTURE0);
-
-      for (const L of this.layers) {
-        if (!L.visible || L.overlay) continue;
-        this.drawLayer(L, L.alpha ?? 1);
-      }
-      if (this.original && state.originalAlpha > 0) this.drawLayer(this.original, state.originalAlpha);
+      this.drawLayers(state, this.scale, this.offset);
 
       if (state.showMesh) {
         const l = this.line;
@@ -317,19 +363,6 @@ export function createRenderer(engine, _rig) {
         if (state.joints?.length) this.drawPoints(state.joints);
         gl.bindVertexArray(null);
       }
-    }
-
-    drawLayer(L, alpha) {
-      const gl = this.gl, m = this.main;
-      gl.useProgram(m.prog);
-      gl.bindVertexArray(L.vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, L.posBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, L.mesh.pos);
-      gl.bindTexture(gl.TEXTURE_2D, L.tex);
-      gl.uniform4fv(m.u.uRect, L.mesh.rect);
-      gl.uniform1i(m.u.uFace, L.eyeBall !== undefined ? 2 + L.eyeBall : L.face ? 1 : 0);
-      gl.uniform1f(m.u.uAlpha, alpha);
-      gl.drawElements(gl.TRIANGLES, L.mesh.tris.length, gl.UNSIGNED_INT, 0);
     }
 
     drawPoints(pts) {
@@ -356,5 +389,5 @@ export function createRenderer(engine, _rig) {
       return [(cx * dpr - this.pxOff[0]) / this.pxScale, (cy * dpr - this.pxOff[1]) / this.pxScale];
     }
   }
-  return { Renderer, buildGrid };
+  return { Renderer, Drawable, buildGrid };
 }
