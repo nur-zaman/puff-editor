@@ -31,10 +31,18 @@ export const scaleLayout = (l: AvatarLayout, factor: number): AvatarLayout =>
 
 export const moveBox = (b: Box, dx: number, dy: number): Box => ({ ...b, x: Math.round(b.x + dx), y: Math.round(b.y + dy) });
 
-/** Resizes from the bottom-right corner keeping the aspect ratio: the larger relative change of the two edges wins. */
+/**
+ * The scale factor of a drag of a w×h rectangle's bottom-right corner by (dx, dy), keeping the aspect
+ * ratio: the larger relative change of the two edges wins, so right or down grows it, left or up shrinks it.
+ */
+export function cornerFactor(w: number, h: number, dx: number, dy: number): number {
+  const fw = (w + dx) / w, fh = (h + dy) / h;
+  return Math.abs(fw - 1) >= Math.abs(fh - 1) ? fw : fh;
+}
+
+/** Resizes from the bottom-right corner keeping the aspect ratio (cornerFactor). */
 export function resizeBox(b: Box, dx: number, dy: number, minSide = 16): Box {
-  const fw = (b.w + dx) / b.w, fh = (b.h + dy) / b.h;
-  let f = Math.abs(fw - 1) >= Math.abs(fh - 1) ? fw : fh;
+  let f = cornerFactor(b.w, b.h, dx, dy);
   f = Math.max(f, minSide / Math.min(b.w, b.h));
   return { ...b, w: Math.round(b.w * f), h: Math.round(b.h * f) };
 }
