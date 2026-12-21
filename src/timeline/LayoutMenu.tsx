@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Episode } from '../episode/types';
 import { applyPreset, matchingPresets, type LayoutPreset } from '../scene/layout';
+import { useDismiss } from './dismiss';
 
 export function LayoutMenu({ episode, editable, commit }: { episode: Episode; editable: boolean; commit: (next: Episode) => void }) {
   const [open, setOpen] = useState(false);
@@ -10,6 +11,8 @@ export function LayoutMenu({ episode, editable, commit }: { episode: Episode; ed
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const nameBox = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useDismiss(open, root, () => setOpen(false));
   // read each time the menu opens (no second event stream: a tab keeps one, and HTTP/1.1 allows
   // six connections per host across all tabs)
   const load = () => fetch('/api/layouts').then(async r => {
@@ -36,7 +39,7 @@ export function LayoutMenu({ episode, editable, commit }: { episode: Episode; ed
       body: JSON.stringify({ name: name.trim(), width: episode.width, height: episode.height, avatars: episode.avatars.map(a => a.layout) }) });
     if (d) setName('');
   };
-  return <div className="render-menu layout-menu">
+  return <div className="render-menu layout-menu" ref={root}>
     <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="menu">Layout ▾</button>
     {/* focusable, so a click on its text keeps the focus (and the keys) in the menu */}
     {open && <div className="context-menu render-dropdown" role="menu" aria-label="Layout presets" tabIndex={-1}>

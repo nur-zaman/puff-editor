@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Link } from '../app/router';
 import type { Episode } from '../episode/types';
 import { freeId, slugify } from '../home/format';
+import { useDismiss } from './dismiss';
 import { timecode } from './view';
 
 export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; episode: Episode; marks: { in: number | null; out: number | null } }) {
@@ -13,6 +14,8 @@ export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; ep
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<{ id: string; warnings: string[] } | null>(null);
   const edited = useRef(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useDismiss(open, root, () => setOpen(false));
   const range = marks.in !== null && marks.out !== null && marks.out > marks.in ? { inFrame: marks.in, outFrame: marks.out } : null;
   const start = async () => {
     setError(null);
@@ -37,7 +40,7 @@ export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; ep
       setError(`Could not reach the Workspace: ${err instanceof Error ? err.message : String(err)}`);
     } finally { setBusy(false); }
   };
-  return <span className="short-menu">
+  return <span className="short-menu" ref={root}>
     <button type="button" onClick={() => void start()} disabled={!range} aria-expanded={open} title={range ? undefined : 'Set In (I) and Out (O) first'}>Make short…</button>
     {open && range && <form className="context-menu short-form" onSubmit={e => void submit(e)} aria-label="Make short" tabIndex={-1}>
       <p className="muted small">A new 1080×1920 Episode from {timecode(range.inFrame)} to {timecode(range.outFrame)}.</p>

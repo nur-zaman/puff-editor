@@ -63,3 +63,39 @@ test('the Layout menu name box takes the focus and its keys never run editor sho
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
   await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
 });
+
+test('the header menus close on Escape and on a click outside (#68)', async ({ page }) => {
+  await open(page);
+  const layout = page.getByRole('button', { name: 'Layout ▾' }), menu = page.getByRole('menu', { name: 'Layout presets' });
+  // Escape closes the menu only: the In mark stays
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('i');
+  await expect(page.getByTestId('marks')).toBeVisible();
+  await layout.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(layout).toBeFocused();
+  await expect(layout).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('marks')).toBeVisible();
+  // a click on the timeline, or on the preview, closes it
+  await layout.click();
+  await expect(menu).toBeVisible();
+  await page.locator('[data-lane="mute:guest"] .lane').click({ position: { x: 20, y: 5 } });
+  await expect(menu).toHaveCount(0);
+  await layout.click();
+  await expect(menu).toBeVisible();
+  await page.getByTestId('stage').click({ position: { x: 10, y: 10 } });
+  await expect(menu).toHaveCount(0);
+  // the toggle still toggles; a click inside the menu keeps it open
+  await layout.click();
+  await page.getByRole('textbox', { name: 'Preset name' }).click();
+  await expect(menu).toBeVisible();
+  await layout.click();
+  await expect(menu).toHaveCount(0);
+  // the Render menu too
+  await page.getByRole('button', { name: 'Render ▾' }).click();
+  await expect(page.getByRole('menuitem', { name: 'MP4 (whole Episode)' })).toBeVisible();
+  await page.locator('[data-lane="mute:guest"] .lane').click({ position: { x: 20, y: 5 } });
+  await expect(page.getByRole('menuitem', { name: 'MP4 (whole Episode)' })).toHaveCount(0);
+});
