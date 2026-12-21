@@ -39,7 +39,7 @@ export function ShortMenu({ episodeId, episode, marks }: { episodeId: string; ep
   };
   return <span className="short-menu">
     <button type="button" onClick={() => void start()} disabled={!range} aria-expanded={open} title={range ? undefined : 'Set In (I) and Out (O) first'}>Make short…</button>
-    {open && range && <form className="context-menu short-form" onSubmit={e => void submit(e)} aria-label="Make short">
+    {open && range && <form className="context-menu short-form" onSubmit={e => void submit(e)} aria-label="Make short" tabIndex={-1}>
       <p className="muted small">A new 1080×1920 Episode from {timecode(range.inFrame)} to {timecode(range.outFrame)}.</p>
       <label>Name <input value={name} onChange={e => { edited.current = true; setName(e.target.value); }} autoFocus aria-label="Short name" /></label>
       {name && slugify(name) !== name && <span className="muted small">Saved as {slugify(name) || '—'}</span>}
