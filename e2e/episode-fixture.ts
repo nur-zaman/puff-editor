@@ -2,6 +2,7 @@
 // Episode editor specs (run against the isolated Workspace).
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { isolatedWorkspace } from '../playwright.config';
 import { createEpisode } from '../src/episode/create';
 import type { Avatar, Episode } from '../src/episode/types';
@@ -33,6 +34,14 @@ function writeCaches(dir: string, sha: keyof typeof TALK, frames: number, loudDb
   json(path.join(dir, cacheFile(sha, 'lipsync')), { rhubarb: '1.14.0', duration: frames / 30, mouthCues });
 }
 
+/** A PNG of the given size, coloured per pixel. */
+export function writePng(file: string, width: number, height: number, rgba: (x: number, y: number) => number[]) {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) png.data.set(rgba(x, y).map(v => Math.max(0, Math.min(255, Math.round(v)))), (y * width + x) * 4);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, PNG.sync.write(png));
+}
+
 /** A 16 kHz mono 16-bit WAV: a tone while the speaker talks (who talks when: TALK), else near silence. */
 export function writeWav(file: string, sha: keyof typeof TALK, frames: number, hz: number) {
   const rate = 16000, n = Math.round(frames / 30 * rate);
@@ -52,7 +61,8 @@ export function writeWav(file: string, sha: keyof typeof TALK, frames: number, h
 export const avatar = (id: string, characterId: string, media: string, o: Partial<Avatar>): Avatar => ({ id, characterId, initialPoseId: 'standing', seed: 1, idleMotions: true, listeningReactions: true,
   speaker: { media, volumeDb: 0 }, layout: { x: 640, y: 1080, scale: 1, flip: false }, motions: [], expressions: [], poseSwitches: [], muteMouth: [], ...o });
 
-export function seedEpisode(episodeId = 'tl-demo', loudDb = -20): Episode {
+/** @param images write the Background and Overlay PNGs (otherwise those clips show nothing: the logo cutaway would hide the Avatars) */
+export function seedEpisode(episodeId = 'tl-demo', loudDb = -20, images = false): Episode {
   for (const [id, name] of [['tl-nur', 'Nur'], ['tl-sam', 'Sam']]) {
     const C = path.join(W, 'library/characters', id);
     rmSync(C, { recursive: true, force: true });
@@ -89,6 +99,10 @@ export function seedEpisode(episodeId = 'tl-demo', loudDb = -20): Episode {
   json(path.join(dir, 'episode.json'), ep);
   writeCaches(dir, 'aaaa', LENGTH, loudDb);
   writeCaches(dir, 'bbbb', 1700, loudDb);
+  if (images) {
+    writePng(path.join(dir, 'media/logo.png'), 400, 200, (x, y) => [240, 200 - y / 2, 60 + x / 4, 255]);
+    writePng(path.join(dir, 'media/studio.png'), 1920, 1080, (x, y) => [30 + x / 30, 40 + y / 20, 70, 255]);
+  }
   writeWav(path.join(dir, 'media/nur.wav'), 'aaaa', LENGTH, 220);
   writeWav(path.join(dir, 'media/sam.wav'), 'bbbb', 1700, 330);
   return ep;

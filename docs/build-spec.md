@@ -454,7 +454,8 @@ ffmpeg -hide_banner -y -f rawvideo -pix_fmt rgba -s WxH -framerate 30 -i pipe:0
 - **Progress:** the page shows frame/total, fps and ETA.
 - **Cancel** stops the current segment, deletes that partial segment and keeps the job resumable. **Discard** deletes the job.
 - **Disk check:** before starting, the job estimates its output size and warns if free disk space is short. ProRes can reach tens of GB.
-- **Expected throughput:** ffmpeg plus transport ran at about 70 fps (x264) and about 45 fps (ProRes) on the owner's PC. The browser's per-frame cost is still unmeasured.
+- **Expected throughput:** ffmpeg plus transport ran at about 70 fps (x264) and about 45 fps (ProRes) on the owner's PC.
+- **Measured end to end (§13.2):** the whole /render loop on AMD Radeon integrated graphics (ANGLE D3D11) at 1920×1080 with two Avatars, a Background and an Overlay ran at about **40 fps for MP4** (25 ms/frame) and **20 fps for Alpha** (49 ms/frame; ProRes 4444 encoding alone takes about 20 ms/frame here). The browser's own share is about 15–22 ms/frame: rig 0.3–2, video and stills 0.3–5, draw 11–14 and readback wait 3. Two things made this possible. The page uploads frames from a worker, because a fetch with a 33 MB body cost the main thread ~95 ms/frame. The server writes each batch to ffmpeg in one write, because writing small socket chunks and waiting for drain cost ~120 ms/frame on Windows. Under Playwright, every request body is also copied over the automation connection, so automated runs are 5–10× slower than a normal tab.
 
 ---
 

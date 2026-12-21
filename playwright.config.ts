@@ -23,6 +23,7 @@ export default defineConfig({
     command: `npm run dev -- --port ${isolatedPort} --strictPort`,
     url: `http://127.0.0.1:${isolatedPort}`,
     reuseExistingServer: false,
-    env: { PUFF_WORKSPACE: isolatedWorkspace },
+    // short render segments, so a few seconds of render still cover several segments and a concat
+    env: { PUFF_WORKSPACE: isolatedWorkspace, PUFF_RENDER_SEGMENT_FRAMES: '45' },
   }],
 });
