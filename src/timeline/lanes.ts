@@ -35,7 +35,8 @@ export function laneRows(episode: Pick<Episode, 'avatars' | 'overlays'>, collaps
   return rows;
 }
 
-export interface PoseSegment { start: number; end: number; poseId: string; fadeTo?: string }
+/** A held Pose or a crossfade; `switchId` is the Pose switch that starts it (none for the initial Pose). */
+export interface PoseSegment { start: number; end: number; poseId: string; fadeTo?: string; switchId?: string }
 export interface PoseMarker { id: string; at: number; label: string; error?: string }
 /**
  * The Pose lane of one Avatar: held Poses as tinted segments, crossfades as segments that fade
@@ -47,13 +48,13 @@ export function poseLane(avatar: Avatar, length: number, poseNames: (id: string)
   const segments: PoseSegment[] = [];
   if (r.initial !== null) {
     // with no usable initial Pose the Avatar appears at its first usable switch
-    let at = Math.max(0, r.startAt), pose = r.initial;
+    let at = Math.max(0, r.startAt), pose = r.initial, from: string | undefined = r.promoted ?? undefined;
     for (const s of r.switches) {
-      if (s.at > at) segments.push({ start: at, end: s.at, poseId: pose });
-      if (s.fade > 0) segments.push({ start: s.at, end: s.at + s.fade, poseId: s.from, fadeTo: s.to });
-      at = s.at + s.fade; pose = s.to;
+      if (s.at > at) segments.push({ start: at, end: s.at, poseId: pose, switchId: from });
+      if (s.fade > 0) segments.push({ start: s.at, end: s.at + s.fade, poseId: s.from, fadeTo: s.to, switchId: s.id });
+      at = s.at + s.fade; pose = s.to; from = s.id;
     }
-    if (length > at) segments.push({ start: at, end: length, poseId: pose });
+    if (length > at) segments.push({ start: at, end: length, poseId: pose, switchId: from });
   }
   const markers: PoseMarker[] = r.switches.map(s => ({ id: s.id, at: s.at, label: s.fade > 0 ? `⤳ ${s.fade} f → ${poseNames(s.to)}` : `→ ${poseNames(s.to)}, cut` }));
   if (r.promoted && r.initial) markers.push({ id: r.promoted, at: r.startAt, label: `→ ${poseNames(r.initial)}, appears` });

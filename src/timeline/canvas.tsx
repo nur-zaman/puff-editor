@@ -112,10 +112,13 @@ export function Overview({ tracks, length, width, view, playhead, onScroll, onSe
     onScroll(drag.current.start + (e.clientX - drag.current.x) / scale);
   };
   const end = () => { drag.current = null; };
+  // drawn within the overview: the fitted view runs 2% past the Episode's end, and a window drawn
+  // past the edge made the timeline area 17 px wider than its box (#108)
+  const shownLeft = Math.min(Math.max(0, left), width - 6), shownWidth = Math.max(6, Math.min(width, left + w) - shownLeft);
   return <div className="overview" style={{ height }} data-testid="overview"
     onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
     onDoubleClick={e => { const box = e.currentTarget.getBoundingClientRect(); onSeek((e.clientX - box.left) / scale); }}>
     <canvas ref={ref} style={{ width, height }} />
-    <div className="overview-window" data-testid="overview-window" style={{ left, width: w }} />
+    <div className="overview-window" data-testid="overview-window" style={{ left: shownLeft, width: shownWidth }} />
   </div>;
 }

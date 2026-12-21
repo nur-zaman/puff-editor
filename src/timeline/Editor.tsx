@@ -1,6 +1,6 @@
 // The Episode editor (spec §8): editing on the timeline, the shortcuts, undo, save and autosave.
 // The document is immutable; a gesture shows a preview and commits one undo step on release.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useLock } from '../app/lock';
 import { Link } from '../app/router';
 import { resolvePoses } from '../avatar/poses';
@@ -36,7 +36,8 @@ const ZOOM_STEP = 1.5;
 const AUTOSAVE_MS = 2000;
 const SHUTTLE = [1, 2, 4, 8];
 type AddKind = 'motion' | 'expression' | 'pose' | 'mute' | 'overlay' | 'background';
-interface MenuItem { label: string; disabled?: boolean; run: () => void }
+/** A context menu entry; `danger` entries (removing an Avatar) come last, after a separator (#108). */
+interface MenuItem { label: string; disabled?: boolean; danger?: boolean; run: () => void }
 
 interface Gesture { ref: ItemRef; mode: GestureMode; x0: number; base: Episode; span: { start: number; end: number }; moved: boolean; result: Episode | null }
 
@@ -130,6 +131,16 @@ export function Editor({ data, onDocument }: {
   const [target, setTarget] = useState(0);
   const [motionKind, setMotionKind] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // a menu opened near the bottom or right edge moves up or left to stay in the window, so its last
+  // entry (Remove <Avatar>) isn't cut off (#108)
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!menu || !el) return;
+    const box = el.getBoundingClientRect();
+    const x = Math.max(4, Math.min(menu.x, window.innerWidth - box.width - 4)), y = Math.max(4, Math.min(menu.y, window.innerHeight - box.height - 4));
+    if (x !== menu.x || y !== menu.y) setMenu({ ...menu, x, y });
+  }, [menu]);
   // whether the playhead moved since the selection was made: then digits only pick the next Motion
   // kind (#74); declared in this order so a selection made with a move (M at the playhead) counts as after it
   const movedSinceSelect = useRef(false);
@@ -421,7 +432,6 @@ export function Editor({ data, onDocument }: {
       const noAvatar = !row.avatarId && !targetAvatar;
       const owner = row.avatarId;
       setMenu({ x: e.clientX, y: e.clientY, items: [
-        ...(owner ? [{ label: `Remove ${names[owner] ?? 'Avatar'}`, disabled: !editable, run: () => removeAvatarById(owner) }] : []),
         { label: 'Paste here', disabled: !editable || !clipboard, run: () => paste(frame, { avatarId: row.avatarId, lane: row.group === 'overlays' ? row.lane : undefined }) },
         { label: 'Motion', disabled: !editable || noAvatar, run: () => add('motion', where, frame) },
         { label: 'Expression range', disabled: !editable || noAvatar, run: () => add('expression', where, frame) },
@@ -429,6 +439,8 @@ export function Editor({ data, onDocument }: {
         { label: 'Mute-mouth range', disabled: !editable || noAvatar, run: () => add('mute', where, frame) },
         { label: 'Overlay', disabled: !editable || !visualMedia.length, run: () => add('overlay', where, frame) },
         { label: 'Background', disabled: !editable || !visualMedia.length, run: () => add('background', where, frame) },
+        // the destructive entry last, set apart, so one slip doesn't remove the Avatar (#108)
+        ...(owner ? [{ label: `Remove ${names[owner] ?? 'Avatar'}`, disabled: !editable, danger: true, run: () => removeAvatarById(owner) }] : []),
       ] });
     },
     laneDrop(e: ReactDragEvent, row: LaneRow, frame: number) {
@@ -642,8 +654,11 @@ export function Editor({ data, onDocument }: {
       commit={commit} preview={setPreview} hint={setHint} onDelete={remove}
       onRemoveAvatar={removeAvatarById} onReplaceRecording={replaceRecording} importAudio={upload} />
     {addOpen && <AddAvatarDialog episode={doc} importAudio={upload} onAdd={addAvatarFrom} onClose={() => setAddOpen(false)} />}
-    {menu && <div className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }} data-testid="context-menu">
-      {menu.items.map(item => <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={() => { setMenu(null); item.run(); }}>{item.label}</button>)}
+    {menu && <div className="context-menu" role="menu" ref={menuRef} style={{ left: menu.x, top: menu.y }} data-testid="context-menu">
+      {menu.items.map((item, i) => <Fragment key={item.label}>
+        {item.danger && i > 0 && !menu.items[i - 1].danger && <div className="menu-separator" role="separator" />}
+        <button type="button" role="menuitem" className={item.danger ? 'danger' : undefined} disabled={item.disabled} onClick={() => { setMenu(null); item.run(); }}>{item.label}</button>
+      </Fragment>)}
     </div>}
     {hintText && <div className="hint" role="status" data-testid="hint">{hintText}</div>}
   </div>;
