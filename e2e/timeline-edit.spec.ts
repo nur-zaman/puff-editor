@@ -259,6 +259,34 @@ test('a still dropped on the Background lane loops and fills to the Episode end 
   await expect(fields.getByRole('checkbox', { name: 'Loop' })).toBeChecked();
 });
 
+test('an Overlay box has X/Y/W/H fields and fits to the media aspect (#72)', async ({ page }) => {
+  await open(page);
+  await items(page, 'overlays:0', 'overlay').first().click();
+  const fields = page.getByTestId('box-fields'), num = (name: string) => fields.getByRole('spinbutton', { name, exact: true });
+  // the logo Overlay o1: box 40,40 400×200
+  await expect(num('Box X')).toHaveValue('40');
+  await expect(num('Box W')).toHaveValue('400');
+  const fit = fields.getByRole('button', { name: 'Fit to media aspect' });
+  await expect(fit).toBeDisabled();
+  await num('Box X').fill('1460'); await num('Box X').press('Enter');
+  await num('Box W').fill('600'); await num('Box W').press('Enter');
+  // the media is 400×200: fitting keeps the width and centre, so H 300 and Y 40 + (200 − 300) / 2
+  await fit.click();
+  await expect(num('Box H')).toHaveValue('300');
+  await expect(num('Box Y')).toHaveValue('-10');
+  await expect(fit).toBeDisabled();
+  // each field change is one undo step
+  await page.keyboard.press('Control+z');
+  await expect(num('Box H')).toHaveValue('200');
+  await page.keyboard.press('Control+Shift+z');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  expect(saved().overlays[0][0].box).toEqual({ x: 1460, y: -10, w: 600, h: 300 });
+  // a cutaway has no box, so no box fields
+  await items(page, 'overlays:1', 'overlay').first().click();
+  await expect(page.getByTestId('box-fields')).toHaveCount(0);
+});
+
 test('autosave, explicit save, restoring an autosave, and a read-only second tab', async ({ page, context }) => {
   await open(page);
   await page.keyboard.press('m');
