@@ -4,8 +4,8 @@ import { parseRig } from '../src/rig/validate';
 import { createRig } from '../src/engine/rig.js';
 import { createAvatarSimulation } from '../src/engine/simulation.js';
 import { MOTIONS } from '../src/engine/motions.js';
-import { buildBehaviorPlan, IDLE_IDS, motionFrames, type PlanInput } from '../src/behavior/plan';
-import { listeningInputs, RELEASE_FRAMES } from '../src/behavior/listening';
+import { buildBehaviorPlan, IDLE_IDS, motionFrames, NOD_AFTER_FRAMES, type PlanInput } from '../src/behavior/plan';
+import { BRIDGE_FRAMES, listeningInputs, RELEASE_FRAMES } from '../src/behavior/listening';
 
 const LEN = 30 * 60 * 10; // 10 minutes
 const zeros = (n = LEN) => new Uint8Array(n);
@@ -187,6 +187,37 @@ describe('listening', () => {
     for (const m of nods) { expect(m.start).toBeGreaterThanOrEqual(90); expect(m).toMatchObject({ headOnly: true, gain: 0.5 }); }
     expect(autos(p).filter(m => m.id !== 'nod')).toEqual([]);   // no idle motions while listening
     expect(autos(buildBehaviorPlan(input({ listeningReactions: false, listening: b.listening, otherTalkRun: b.otherTalkRun })))).toEqual([]);
+  });
+
+  test("short pauses in the other Avatar's talking don't end its talk run; a longer one does (#107)", () => {
+    const a = talkA(100, 200);
+    a.fill(1, 200 + BRIDGE_FRAMES, 400);                      // a pause of exactly BRIDGE_FRAMES
+    const [, b] = listeningInputs([a, zeros(2000)], [], avatars, 1920, 2000);
+    expect(b.otherTalkRun[399]).toBe(300);                    // the pause counts as part of the run
+    expect(b.listening[210]).toBe(0);                         // listening itself is unchanged
+    const c = talkA(100, 200);
+    c.fill(1, 200 + BRIDGE_FRAMES + 1, 400);                  // one frame longer: a new run
+    const [, d] = listeningInputs([c, zeros(2000)], [], avatars, 1920, 2000);
+    expect(d.otherTalkRun[200 + BRIDGE_FRAMES]).toBe(0);
+    expect(d.otherTalkRun[399]).toBe(400 - (200 + BRIDGE_FRAMES + 1));
+  });
+
+  test('conversational talking with short pauses gets a few nods a minute, seeded (#107)', () => {
+    const n = LEN;
+    const talk = zeros(n);
+    for (let f = 0; f < n; f += 60) talk.fill(1, f, f + 45);  // 1.5 s phrases with 0.5 s pauses
+    const [, b] = listeningInputs([talk, zeros(n)], [], avatars, 1920, n);
+    const nodsOf = (seed: number) => autos(buildBehaviorPlan(input({ seed, listening: b.listening, otherTalkRun: b.otherTalkRun }))).filter(m => m.id === 'nod');
+    const nods = nodsOf(12345);
+    expect(nods.length).toBeGreaterThan(2 * 10);              // ≥2 a minute over 10 minutes
+    expect(nods.length).toBeLessThan(8 * 10);                 // but not constantly
+    for (const m of nods) expect(b.otherTalkRun[m.start]).toBeGreaterThanOrEqual(NOD_AFTER_FRAMES);
+    expect(nodsOf(12345)).toEqual(nods);
+    expect(nodsOf(1).map(m => m.start)).not.toEqual(nods.map(m => m.start));
+    // without bridging, a run never reaches 3 s here: the old rule gave no nods at all
+    let longest = 0, run = 0;
+    for (let f = 0; f < n; f++) { run = talk[f] ? run + 1 : 0; longest = Math.max(longest, run); }
+    expect(longest).toBeLessThan(NOD_AFTER_FRAMES);
   });
 });
 

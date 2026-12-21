@@ -3,9 +3,16 @@
 export const TURN_SILENCE_FRAMES = 45;   // a turn starts after ≥1.5 s in which no one Talked
 export const RELEASE_FRAMES = 30;        // the listener looks back ~1 s after the talking stops
 export const MIN_BIAS = 0.3;             // even a close neighbour gets a visible turn
+/** Pauses up to this long don't end another Avatar's talk run (for nods): ~0.67 s (#107). */
+export const BRIDGE_FRAMES = 20;
 
 export interface ListeningAvatar { x: number; flip: boolean; listeningReactions: boolean }
-export interface ListeningOutput { listening: Uint8Array; otherTalkRun: Uint32Array; listenBias: Float32Array }
+export interface ListeningOutput {
+  listening: Uint8Array;
+  /** Frames since another Avatar's talk run began, pauses up to BRIDGE_FRAMES included; 0 outside one. */
+  otherTalkRun: Uint32Array;
+  listenBias: Float32Array;
+}
 
 /**
  * @param talking   per Avatar, per frame: Talking (0/1)
@@ -18,7 +25,7 @@ export function listeningInputs(talking: ArrayLike<number>[], loudness: ArrayLik
   const out = avatars.map(() => ({ listening: new Uint8Array(length), otherTalkRun: new Uint32Array(length), listenBias: new Float32Array(length).fill(NaN) }));
   const talks = (i: number, f: number) => !!talking[i]?.[f];
   let silence = TURN_SILENCE_FRAMES, sinceTalk = Infinity, target = -1, targetQuiet = 0;
-  const runs = new Array<number>(n).fill(0);
+  const runs = new Array<number>(n).fill(0), gaps = new Array<number>(n).fill(0);
   for (let f = 0; f < length; f++) {
     let anyTalk = false;
     for (let i = 0; i < n; i++) if (talks(i, f)) anyTalk = true;
@@ -39,7 +46,8 @@ export function listeningInputs(talking: ArrayLike<number>[], loudness: ArrayLik
     for (let i = 0; i < n; i++) {
       let other = false;
       for (let j = 0; j < n; j++) if (j !== i && talks(j, f)) other = true;
-      runs[i] = other ? runs[i] + 1 : 0;
+      // natural pauses inside a turn keep the run going: it ends after BRIDGE_FRAMES of quiet
+      if (other) { runs[i]++; gaps[i] = 0; } else if (runs[i] > 0 && gaps[i] < BRIDGE_FRAMES) { runs[i]++; gaps[i]++; } else runs[i] = 0;
       out[i].otherTalkRun[f] = runs[i];
       out[i].listening[f] = other && !talks(i, f) ? 1 : 0;
       if (target >= 0 && target !== i && !talks(i, f) && avatars[i].listeningReactions) {
