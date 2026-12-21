@@ -134,7 +134,7 @@ async function showQueue() {
 // between asking and waiting is remembered, and a reconnect (events may have been missed) wakes it too
 let wake: (() => void) | null = null, pending = false;
 const poke = () => { pending = true; wake?.(); };
-const events = new EventSource('/api/events');
+const events = new EventSource(`/api/events?runner=${runner}`);
 // render events come with every batch of frames: refresh the list at most one at a time
 let refreshing: Promise<void> | null = null, again = false;
 const refresh = () => {
@@ -355,7 +355,7 @@ async function main() {
       $('render-title').dataset.busy = busy.id;
       // on a timer, not on every render event (those come with each batch the other tab sends);
       // the job stopping or finishing ends the wait at once
-      await new Promise<void>(resolve => { busyDone = { id: busy.id, resolve }; setTimeout(resolve, HEARTBEAT_MS); });
+      await new Promise<void>(resolve => { busyDone = { id: busy.id, resolve }; setTimeout(resolve, HEARTBEAT_MS / 2); });
       busyDone = null;
       continue;
     }

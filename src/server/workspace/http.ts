@@ -195,7 +195,14 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         throw new StoreError(404, 'Not found.');
       }
       if ((p = route('GET', 'context'))) { json(200, { workspacePath: root, displayPath: displayPath(root) }); return true; }
-      if (m === 'GET' && (p = route('GET', 'events'))) { events.attach(res); return true; }
+      if (m === 'GET' && (p = route('GET', 'events'))) {
+        events.attach(res);
+        // a /render tab's event stream names its runner: the stream closing (the tab closed, crashed
+        // or navigated away) lets go of its job at once, beacon or not (#103)
+        const tab = url.searchParams.get('runner');
+        if (tab) res.on('close', () => renders?.release(tab));
+        return true;
+      }
 
       // Library
       if ((p = route('GET', 'library'))) { json(200, { characters: await store.listCharacters() }); return true; }

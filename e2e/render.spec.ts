@@ -238,10 +238,10 @@ test('two /render tabs in different browsers: one runs the job, the other waits 
   await expect(second.getByTestId('render-title')).toContainText('Another /render tab is running this job');
   await expect.poll(async () => (await onlyJob(page))?.segmentsDone.length ?? 0, { timeout: 120_000 }).toBeGreaterThan(1);
   expect((await onlyJob(page))?.state).toBe('running');
-  // the first tab goes away mid-render (navigating off fires pagehide as closing a tab does; Playwright's
-  // close() skips it): it lets go of the job, and the second takes over and finishes it with every frame
-  await first.goto('about:blank');
+  // the first tab closes mid-render: its event stream closes, so it lets go of the job, and the
+  // second takes over and finishes it with every frame
   await first.close();
+  await expect(second.getByTestId('render-title')).toContainText(`${ID} · MP4 · frames 0–270`, { timeout: 15_000 });
   await expect(second.getByTestId('render-done').locator('li')).toHaveCount(1, { timeout: 180_000 });
   const output = (await second.getByTestId('render-done').locator('li').getAttribute('data-output'))!;
   expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');

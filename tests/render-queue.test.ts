@@ -268,9 +268,14 @@ describe('render queue with ffmpeg', () => {
     // the stale tab is refused from then on, even though tab-b hasn't sent anything yet
     await expect(framesAs('tab-a', job.id, 1, frames(1, [9, 9, 9]))).rejects.toMatchObject(taken);
     expect((await postAs('tab-a', '/api/render/next')).busy?.id).toBe(job.id);
-    // a closing tab releases its claim (sendBeacon), so a waiting one takes over at once
+    // a closing tab releases its claim (sendBeacon) mid-segment, so a waiting one takes over at once
+    await postAs('tab-b', `/api/render/jobs/${job.id}/segments/1/start`);
+    await framesAs('tab-b', job.id, 1, frames(2, [9, 9, 9]));
     await post('/api/render/runners/tab-b/release');
     expect((await postAs('tab-a', '/api/render/next')).job.id).toBe(job.id);
+    // the closed tab's open segment went with the hand-over: its stall timer doesn't fail the job
+    await new Promise(done => setTimeout(done, STALL_MS + 500));
+    expect((await api(`/api/render/jobs/${job.id}`)).job.state).toBe('running');
     await postAs('tab-a', `/api/render/jobs/${job.id}/segments/1/start`);
     await framesAs('tab-a', job.id, 1, frames(5, [9, 9, 9]));
     await postAs('tab-a', `/api/render/jobs/${job.id}/segments/1/end`);
@@ -284,6 +289,19 @@ describe('render queue with ffmpeg', () => {
     expect((await postAs('tab-b', '/api/render/next')).job.id).toBe(second.id);
     await api(`/api/render/jobs/${second.id}`, { method: 'DELETE' });
   }, 60_000);
+
+  test("a /render tab's event stream closing lets go of its job at once (#103)", async () => {
+    const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } });
+    const as = (runner: string) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Render-Runner': runner }, body: '{}' });
+    const stream = new AbortController();
+    const events = await fetch(`${base}/api/events?runner=tab-x`, { signal: stream.signal });
+    expect(events.status).toBe(200);
+    expect((await api('/api/render/next', as('tab-x'))).job.id).toBe(job.id);
+    expect((await api('/api/render/next', as('tab-y'))).busy.id).toBe(job.id);
+    stream.abort();
+    await expect.poll(async () => (await api('/api/render/next', as('tab-y'))).job?.id, { timeout: 5000, interval: 100 }).toBe(job.id);
+    await api(`/api/render/jobs/${job.id}`, { method: 'DELETE' });
+  }, 30_000);
 
   test('a short segment is refused, and only whole frames are accepted', async () => {
     const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } });

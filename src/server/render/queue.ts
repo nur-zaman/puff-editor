@@ -86,7 +86,7 @@ export class RenderQueue {
   async heartbeat(id: string, runner: string) { await this.running(id, runner); return { held: true }; }
 
   /** A closing /render tab lets go of its jobs at once, so another tab can take over without waiting for the claim to lapse. */
-  release(runner: string) { for (const [id, c] of this.claims) if (c.runner === runner) this.claims.delete(id); }
+  release(runner: string) { for (const c of this.claims.values()) if (c.runner === runner) c.until = 0; }
 
   /**
    * The MP4 encoder new jobs use, probed once (#80). The app calls this at startup so the probe is
@@ -189,7 +189,8 @@ export class RenderQueue {
     const claim = this.claims.get(job.id);
     if (job.state === 'running' && claim && claim.runner !== runner && claim.until > this.clock())
       return { job: null, busy: { id: job.id, episodeId: job.episodeId, until: new Date(claim.until).toISOString() } };
-    // a lapsed claim: its tab hung or closed without saying so; the new runner starts the open segment over
+    // a released or lapsed claim (the tab closed, hung or crashed): the new runner starts the open
+    // segment over, and its stall timer goes with it
     if (claim && claim.runner !== runner) { this.claims.delete(job.id); await this.killWriting(job.id); }
     this.hold(job.id, runner);
     if (job.state !== 'running') { job.state = 'running'; await this.save(job); }
