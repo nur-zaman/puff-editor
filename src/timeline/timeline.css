@@ -15,7 +15,7 @@
 .episode-page button:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 1px; }
 .episode-page a { color: #9db8ff; }
 
-.episode-bar { grid-area: bar; display: flex; align-items: baseline; gap: 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #18181d; }
+.episode-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #18181d; }
 .episode-bar h1 { font-size: 15px; margin: 0; font-weight: 600; }
 .episode-page .badge.warn { background: #5a3d12; color: #ffd58a; border-radius: 3px; padding: 1px 6px; font-size: 12px; }
 
@@ -32,9 +32,13 @@
 .stage-error { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; font-size: 12px; color: #ffb4b4; background: rgba(0, 0, 0, 0.7); padding: 4px 8px; border-radius: 3px; }
 .stage-time { position: absolute; left: 6px; top: 6px; font: 12px ui-monospace, monospace; background: rgba(0, 0, 0, 0.6); padding: 1px 6px; border-radius: 3px; }
 
-.transport { grid-area: transport; display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); background: var(--panel); }
+.transport { grid-area: transport; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; padding: 5px 10px; border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); background: var(--panel); }
+/* a narrow window wraps the transport within its column, whole controls at a time (#65) */
+.transport > * { white-space: nowrap; }
+/* but the Make short form and its result message wrap their text, as before */
+.transport .short-form, .transport .render-done { white-space: normal; }
+.transport .zoom { display: inline-flex; gap: 6px; margin-left: auto; }
 .transport .timecode { font: 600 14px ui-monospace, monospace; }
-.transport .spacer { flex: 1; }
 
 .episode-page .timeline-area { grid-area: timeline; overflow-y: auto; overflow-x: hidden; min-height: 0; margin: 0; padding: 0; max-width: none; }
 .overview { position: relative; cursor: grab; border-bottom: 1px solid var(--line); touch-action: none; }
@@ -160,3 +164,9 @@
 .layout-save input { flex: 1; min-width: 0; }
 .layout-save button { border: 1px solid #44444f !important; background: #2e2e38 !important; }
 .layout-empty { margin: 4px 8px; }
+
+/* narrow windows (a laptop half-screen): slimmer side panels leave the preview, transport and timeline room (#65) */
+@media (max-width: 1100px) {
+  .episode-page { grid-template-columns: 160px minmax(0, 1fr) 236px; }
+  .episode-page .inspector .field > span:first-child, .inspector dt { min-width: 70px; }
+}

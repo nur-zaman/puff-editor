@@ -99,3 +99,37 @@ test('the header menus close on Escape and on a click outside (#68)', async ({ p
   await page.locator('[data-lane="mute:guest"] .lane').click({ position: { x: 20, y: 5 } });
   await expect(page.getByRole('menuitem', { name: 'MP4 (whole Episode)' })).toHaveCount(0);
 });
+
+test('in a narrow window the transport wraps within its column and every control can be clicked (#65)', async ({ page }) => {
+  await open(page, 930);
+  // In and Out marks: the longest transport
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('i');
+  await page.keyboard.press('End');
+  await page.keyboard.press('o');
+  const transport = page.getByRole('toolbar', { name: 'Transport' });
+  const t = (await transport.boundingBox())!, inspector = (await page.getByRole('complementary', { name: 'Inspector' }).boundingBox())!;
+  expect(t.x + t.width).toBeLessThanOrEqual(inspector.x + 0.5);
+  expect(await transport.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  for (const name of ['Play', 'Loop', 'Make short…', 'Zoom out', 'Fit Episode', 'Zoom in'])
+    await transport.getByRole('button', { name, exact: true }).click({ trial: true, timeout: 2000 });
+  // each label stays on one line
+  for (const text of [/^target:/, /^next Motion:/]) {
+    const box = (await transport.getByText(text).boundingBox())!;
+    expect(box.height).toBeLessThan(24);
+  }
+  // the Make short form inside the transport still wraps its text
+  await transport.getByRole('button', { name: 'Make short…', exact: true }).click();
+  const form = page.getByRole('form', { name: 'Make short' });
+  await expect(form).toBeVisible();
+  expect(await form.locator('p').evaluate(e => getComputedStyle(e).whiteSpace)).toBe('normal');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  const zoom = transport.getByRole('button', { name: 'Zoom in' });
+  const ppf = () => page.getByTestId('ruler').locator('.tick').allInnerTexts().then(t => t.join(' '));
+  const before = await ppf();
+  await zoom.click();
+  await zoom.click();
+  await expect.poll(ppf).not.toBe(before);
+  await page.screenshot({ path: 'work/e2e-narrow-transport.png' });
+});
