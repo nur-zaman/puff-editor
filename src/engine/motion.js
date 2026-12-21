@@ -60,7 +60,7 @@ const SPRINGS = {
 };
 
 // fields that belong to the owner of a Motion, never to its snapshots
-const OWNED = new Set(['onMotion', 'plan', 'lip']);
+const OWNED = new Set(['onMotion', 'plan', 'lip', 'exprFrame']);
 const HEAD_TRACKS = /^angle[XYZ]$/;
 
 export class Motion {
@@ -103,6 +103,7 @@ export class Motion {
     this.onMotion = null;          // UI callback (id or null)
     this.plan = null;              // behavior plan (Episodes): replaces every random draw
     this.lip = null;               // Episode lip sync for this frame: { open, form, weight } (src/lipsync/mouth.ts)
+    this.exprFrame = null;         // Episode Expression for this frame: { expr, weight } (fades are already in weight)
     this.frame = -1;               // index of the frame the last update() produced
   }
 
@@ -112,6 +113,8 @@ export class Motion {
   setPlan(plan, startFrame = 0) { this.plan = plan; this.frame = startFrame - 1; }
   /** Sets the Episode lip sync for the next update(); the owner sets it every frame (null = none). */
   setLip(lip) { this.lip = lip; }
+  /** Sets the Episode Expression for the next update() (null = neutral); its fades come from the owner, unsmoothed. */
+  setExpressionFrame(frame) { this.exprFrame = frame; }
 
   /** Everything that evolves over time, as plain data (for checkpoints). */
   getState() {
@@ -367,7 +370,17 @@ export class Motion {
       blush: E.blush ?? 0, browY: E.browY ?? 0, browAngle: E.browAngle ?? 0,
       gx: E.glance?.[0] ?? 0, gy: E.glance?.[1] ?? 0 };
     const k = 1 - Math.exp(-dt * 9);
-    for (const key of keys) {
+    // an Expression name the engine doesn't know is skipped (§2), not drawn as a neutral face
+    const EF = this.exprFrame && EXPRESSIONS[this.exprFrame.expr] ? this.exprFrame : null;
+    if (EF) {
+      // an Episode Expression range: neutral → expression by its weight, exactly (no smoothing)
+      const Q = EXPRESSIONS[EF.expr]?.p ?? {};
+      const full = { eyeOpen: Q.eyeOpen ?? 1, eyeOpenL: Q.eyeOpenL ?? Q.eyeOpen ?? 1, eyeSmileL: Q.eyeSmileL ?? Q.eyeSmile ?? 0,
+        eyeSmile: Q.eyeSmile ?? 0, mouthOpen: Q.mouthOpen ?? 0, mouthForm: Q.mouthForm ?? 0, blush: Q.blush ?? 0,
+        browY: Q.browY ?? 0, browAngle: Q.browAngle ?? 0, gx: Q.glance?.[0] ?? 0, gy: Q.glance?.[1] ?? 0 };
+      const rest = { eyeOpen: 1, eyeOpenL: 1, eyeSmileL: 0, eyeSmile: 0, mouthOpen: 0, mouthForm: 0, blush: 0, browY: 0, browAngle: 0, gx: 0, gy: 0 };
+      for (const key of keys) this.exprMix[key] = rest[key] + (full[key] - rest[key]) * EF.weight;
+    } else for (const key of keys) {
       if (this.exprMix[key] === undefined) this.exprMix[key] = target[key];
       this.exprMix[key] += (target[key] - this.exprMix[key]) * k;
     }
@@ -420,7 +433,8 @@ export class Motion {
       for (const id of ['mouthOpen', 'mouthForm', 'blush', 'browY', 'browAngle'])
         if (id in M) mix(id, id === 'mouthOpen' || id === 'blush' ? Math.max(0, M[id]) : M[id]);
     }
-    const sm = this.speechMouth(dt);
+    // Episode lip sync replaces the voice-driven vowel mouth (and its random vowel picks)
+    const sm = this.lip ? null : this.speechMouth(dt);
     if (sm) { this.lipOpen = sm[0]; this.lipForm = sm[1]; }
     else if (this.lipOpen !== null && !this.speaking && !this.kana) this.lipOpen = null;
     if (this.lipOpen !== null) {
