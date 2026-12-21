@@ -332,7 +332,7 @@ Tickets: [What should the timeline feel like?](https://github.com/nur-zaman/puff
 | Ctrl+L | loop toggle (call `preventDefault`; pick another key if Chrome won't allow it) |
 | [ / ] | previous / next target Avatar for new items (Tab and Shift+Tab move the focus, as usual) |
 | M | add Motion at playhead |
-| 1–6 | Motion kind (retypes a selected Motion) |
+| 1–9 | Motion kind (retypes a selected Motion, unless the playhead moved since it was selected) |
 | E | Expression range (I→O, else 2 s) |
 | U | Mute-mouth range (I→O, else 2 s) |
 | P | Pose switch to the next Pose |

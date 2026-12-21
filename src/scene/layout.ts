@@ -1,7 +1,7 @@
 // Layout editing (spec §6, §8): where an Avatar's art lands in the frame, the drag gestures of the
 // preview, and Layout presets (the Avatars' placements saved under a name, applied by order).
 import type { AvatarLayout, Box, Episode } from '../episode/types';
-import type { ArtInfo } from '../episode/short';
+import { sideBySide, type ArtInfo } from '../episode/short';
 
 export type { ArtInfo };
 
@@ -58,6 +58,28 @@ export function presetFrom(episode: Episode, name: string, id: string): LayoutPr
 /** By Avatar order: the first saved placement goes to the first Avatar, and so on. */
 export function applyPreset(episode: Episode, preset: LayoutPreset): Episode {
   return { ...episode, avatars: episode.avatars.map((a, i) => preset.avatars[i] ? { ...a, layout: { ...preset.avatars[i] } } : a) };
+}
+
+/** The art of an Avatar drawn at `rect` with `layout`, in units of that drawing (for sideBySide). */
+export function artFromRect(layout: AvatarLayout, rect: Box): ArtInfo {
+  const left = layout.x - rect.x;
+  return { width: rect.w, height: rect.h, anchor: [layout.flip ? rect.w - left : left, layout.y - rect.y], alignScale: 1 / layout.scale };
+}
+
+export const SIDE_BY_SIDE_ID = 'built-in:side-by-side';
+/**
+ * Built-in presets for any Episode with two or more Avatars (#74): "Side by side" spaces the Avatars
+ * evenly across the width, bottom-aligned and scaled to fit (never enlarged), each keeping its flip.
+ * @param rects where each Avatar's art is drawn now (an Avatar without one keeps its scale and stands on the bottom edge)
+ */
+export function builtInPresets(episode: Episode, rects: readonly { id: string; rect: Box }[]): LayoutPreset[] {
+  if (episode.avatars.length < 2) return [];
+  const items = episode.avatars.map(a => {
+    const r = rects.find(x => x.id === a.id)?.rect;
+    return { layout: a.layout, art: r && r.w > 0 && r.h > 0 && a.layout.scale > 0 ? artFromRect(a.layout, r) : null };
+  });
+  const avatars = sideBySide(items, episode.width, episode.height).map(l => ({ ...l, y: Math.round(l.y), scale: Math.round(l.scale * 1000) / 1000 }));
+  return [{ id: SIDE_BY_SIDE_ID, name: 'Side by side', width: episode.width, height: episode.height, avatars }];
 }
 
 /** Presets are offered only for the frame size they were saved at. */

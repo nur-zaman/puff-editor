@@ -61,7 +61,7 @@ test('the Layout menu name box takes the focus and its keys never run editor sho
   await expect(page.locator('[data-testid="expression"]')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
-  await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00.00');
 });
 
 test('the header menus close on Escape and on a click outside (#68)', async ({ page }) => {
@@ -214,12 +214,66 @@ test('Motions 1 s apart at fit zoom: the earlier one can still be clicked (#70)'
   await page.keyboard.press('Shift+ArrowRight');
   await page.keyboard.press('m');
   await page.keyboard.press('Escape');
-  const at3 = page.locator('[data-lane="motions:guest"] [data-testid="motion"][aria-label*="00:03:00"]');
+  const at3 = page.locator('[data-lane="motions:guest"] [data-testid="motion"][aria-label*="00:03.00"]');
   await expect(at3).toHaveCount(1);
   await at3.click({ position: { x: 4, y: 6 } });
   await expect(at3).toHaveClass(/selected/);
   await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('90');
   // its label is cut at the next marker instead of running under it
-  const [a, b] = await Promise.all([at3.boundingBox(), page.locator('[data-lane="motions:guest"] [aria-label*="00:04:00"]').boundingBox()]);
+  const [a, b] = await Promise.all([at3.boundingBox(), page.locator('[data-lane="motions:guest"] [aria-label*="00:04.00"]').boundingBox()]);
   expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 0.5);
+});
+
+test('timecodes read mm:ss.ff; digits retype a selected Motion only until the playhead moves; 7–9 pick Motions too (#74)', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.episode-bar')).toContainText('1920×1080 · 01:00.00');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00.00');
+  const motions = page.locator('[data-lane="motions:host"] [data-testid="motion"]');
+  // M at 1 s, then move on and press 5: only the next Motion kind changes
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('m');
+  const added = page.locator('[data-lane="motions:host"] [data-testid="motion"][aria-label*="00:01.00"]');
+  await expect(added).toHaveText('◆nod');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('5');
+  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('next Motion: surprise');
+  await expect(added).toHaveText('◆nod');
+  // back on it, the digit retypes it; a click selects it again and retypes it from anywhere
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('2');
+  await expect(added).toHaveText('◆tilt');
+  await page.keyboard.press('End');
+  await added.click();
+  await page.keyboard.press('9');
+  await expect(added).toHaveText('◆greet');
+  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('next Motion: greet');
+  await expect(motions).toHaveCount(3);
+});
+
+test('a built-in Side by side preset is offered; deleting a saved preset asks first (#74)', async ({ page, request }) => {
+  await open(page);
+  await expect.poll(() => page.getByTestId('preview-canvas').getAttribute('data-frame'), { timeout: 30_000 }).toBe('0');
+  for (const p of (await (await request.get(`${base}/api/layouts`)).json()).presets as { id: string }[]) await request.delete(`${base}/api/layouts/${p.id}`);
+  const x = (avatar: string) => page.locator(`[data-testid="layout-avatar"][data-avatar="${avatar}"]`).boundingBox().then(b => b!.x + b!.width / 2);
+  // move Nur off to the right edge first
+  const field = (label: string) => page.getByTestId('layout-fields').getByRole('spinbutton', { name: label, exact: true });
+  await field('X').fill('1800');
+  await field('X').press('Enter');
+  await page.getByRole('button', { name: 'Layout ▾' }).click();
+  await expect(page.getByText('No saved presets for 1920×1080 yet.')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Apply “Side by side” (built in)' }).click();
+  // left to right order kept (Sam at 1300 is now left of Nur at 1800): Sam at 480, Nur at 1440
+  await expect(field('X')).toHaveValue('1440');
+  const stage = (await page.getByTestId('stage').boundingBox())!;
+  await expect.poll(async () => Math.round(((await x('guest')) - stage.x) / stage.width * 1920)).toBeLessThan(700);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(field('X')).toHaveValue('1800');
+  // a saved preset: × asks, a second press deletes
+  await page.getByRole('button', { name: 'Layout ▾' }).click();
+  await page.getByRole('textbox', { name: 'Preset name' }).fill('Mine');
+  await page.getByRole('button', { name: 'Save this Layout' }).click();
+  await page.getByRole('button', { name: 'Delete preset Mine' }).click();
+  await expect(page.getByRole('menuitem', { name: /Apply “Mine”/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm: delete preset Mine' }).click();
+  await expect(page.getByRole('menuitem', { name: /Apply “Mine”/ })).toHaveCount(0);
 });

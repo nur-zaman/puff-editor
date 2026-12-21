@@ -96,7 +96,7 @@ test('a Layout preset is saved, offered for the same frame size only, applied by
   for (const p of (await (await request.get(`${base}/api/layouts`)).json()).presets as { id: string }[]) await request.delete(`${base}/api/layouts/${p.id}`);
   await open(page);
   await page.getByRole('button', { name: 'Layout ▾' }).click();
-  await expect(page.getByText('No presets for 1920×1080 yet.')).toBeVisible();
+  await expect(page.getByText('No saved presets for 1920×1080 yet.')).toBeVisible();
   await page.getByRole('textbox', { name: 'Preset name' }).fill('Two shot');
   await page.getByRole('button', { name: 'Save this Layout' }).click();
   await expect(page.getByRole('menuitem', { name: /Apply “Two shot”/ })).toBeVisible();
@@ -118,5 +118,8 @@ test('a Layout preset is saved, offered for the same frame size only, applied by
 
   await page.getByRole('button', { name: 'Layout ▾' }).click();
   await page.getByRole('button', { name: 'Delete preset Two shot' }).click();
-  await expect(page.getByText('No presets for 1920×1080 yet.')).toBeVisible();
+  // a second press confirms
+  await expect(page.getByRole('menuitem', { name: /Apply “Two shot”/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Confirm: delete preset Two shot' }).click();
+  await expect(page.getByText('No saved presets for 1920×1080 yet.')).toBeVisible();
 });

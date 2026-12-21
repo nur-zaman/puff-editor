@@ -27,15 +27,15 @@ describe('timeline view', () => {
     expect(frameToX(z, 400)).toBeCloseTo(frameToX(v, 400));
   });
   it('timecodes and ruler ticks', () => {
-    expect(timecode(0)).toBe('00:00:00');
-    expect(timecode(30 * 61 + 7)).toBe('01:01:07');
-    expect(timecode(30 * 3600)).toBe('1:00:00:00');
+    expect(timecode(0)).toBe('00:00.00');
+    expect(timecode(30 * 61 + 7)).toBe('01:01.07');
+    expect(timecode(30 * 3600)).toBe('1:00:00.00');
     const coarse = rulerTicks({ start: 0, pxPerFrame: 0.1, width: 1000 });
     expect(coarse[1].frame - coarse[0].frame).toBe(900);       // 30 s ticks at 0.1 px/frame
     expect(coarse[1].label).toBe('00:30');
     const fine = rulerTicks({ start: 0, pxPerFrame: 20, width: 1000 });
     expect(fine[1].frame - fine[0].frame).toBe(5);
-    expect(fine[1].label).toBe('00:00:05');
+    expect(fine[1].label).toBe('00:00.05');
   });
 });
 

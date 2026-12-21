@@ -60,7 +60,7 @@ test('Make short cuts [In, Out) into a new 1080×1920 Episode that opens with it
   const banner = page.getByTestId('episode-lock');
   if (await banner.isVisible().catch(() => false)) await banner.getByRole('button', { name: 'Open in this tab; take over' }).click();
   await expect(page.locator('.episode-bar')).toContainText('1080×1920');
-  await expect(page.locator('.episode-bar')).toContainText('00:10:00');
+  await expect(page.locator('.episode-bar')).toContainText('00:10.00');
   await expect.poll(() => page.locator('canvas.preview-canvas').getAttribute('data-frame'), { timeout: 30_000 }).toBe('0');
   // the sliced cues are already cached under the new WAV's hash; opening it analyses its loudness
   const sha = short.media[short.avatars[0].speaker.media].sha256;

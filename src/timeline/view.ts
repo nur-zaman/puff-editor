@@ -29,13 +29,17 @@ export function zoomAround(v: View, factor: number, anchor: number, length: numb
   return clampView({ ...v, pxPerFrame, start: anchor - x / pxPerFrame }, length);
 }
 
-/** Frames → mm:ss:ff (or h:mm:ss:ff from an hour), as in the transport. */
+/**
+ * Frames → mm:ss.ff (or h:mm:ss.ff from an hour), as in the transport: minutes, seconds and, after
+ * the dot, the frame within the second (0–29). A 76 s Episode reads 01:16.00, not 01:16:00 (#74).
+ */
 export function timecode(frame: number): string {
   const f = Math.max(0, Math.floor(frame));
   const ff = f % FPS, s = Math.floor(f / FPS), ss = s % 60, m = Math.floor(s / 60) % 60, h = Math.floor(s / 3600);
   const p = (n: number) => String(n).padStart(2, '0');
-  return h ? `${h}:${p(m)}:${p(ss)}:${p(ff)}` : `${p(m)}:${p(ss)}:${p(ff)}`;
+  return h ? `${h}:${p(m)}:${p(ss)}.${p(ff)}` : `${p(m)}:${p(ss)}.${p(ff)}`;
 }
+export const TIMECODE_HELP = `minutes:seconds.frames (${FPS} frames a second)`;
 
 /**
  * The widest each marker on a lane may be, in px: up to the next marker, so at a low zoom a label is
