@@ -1,9 +1,11 @@
 // The Episode editor's shell: header status, menus and shortcuts (spec §8).
 import { describe, expect, test } from 'vitest';
-import { cornerFactor } from '../src/scene/layout';
+import { avatarRect, builtInPresets, cornerFactor } from '../src/scene/layout';
+import { createEpisode } from '../src/episode/create';
+import type { Avatar } from '../src/episode/types';
 import { keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
-import { markerWidths } from '../src/timeline/view';
+import { markerWidths, timecode } from '../src/timeline/view';
 
 describe('save status', () => {
   const base = { save: { kind: 'idle' as const }, dirty: true, autosavedAt: null, autosaveError: null };
@@ -62,5 +64,38 @@ describe('marker widths at a low zoom (#70)', () => {
   test('order on the lane, not in the list, decides; markers at the same frame get the minimum', () => {
     expect(markerWidths([120, 90, 120], 1)).toEqual([12, 30, undefined]);
     expect(markerWidths([], 1)).toEqual([]);
+  });
+});
+
+describe('timecode (#74)', () => {
+  test('minutes:seconds.frames, so a 76 s Episode does not read like 1 h 16 min', () => {
+    expect(timecode(76 * 30)).toBe('01:16.00');
+    expect(timecode(29)).toBe('00:00.29');
+    expect(timecode(30 * 3600 + 31)).toBe('1:00:01.01');
+  });
+});
+
+describe('the built-in Side by side preset (#74)', () => {
+  const art = { width: 1000, height: 1000, anchor: [500, 1000] as [number, number], alignScale: 0.8 };
+  const avatar = (id: string, x: number, flip = false): Avatar => ({ id, characterId: 'c', initialPoseId: 'p', seed: 1, idleMotions: true, listeningReactions: true,
+    speaker: { media: '', volumeDb: 0 }, layout: { x, y: 900, scale: 1, flip }, motions: [], expressions: [], poseSwitches: [], muteMouth: [] });
+  test('spaces two Avatars evenly, bottom-aligned, scaled to fit their half, keeping order and flip', () => {
+    const ep = { ...createEpisode('landscape'), avatars: [avatar('b', 1500, true), avatar('a', 200)] };
+    const rects = ep.avatars.map(a => ({ id: a.id, rect: avatarRect(a.layout, art) }));
+    const [p] = builtInPresets(ep, rects);
+    expect(p.name).toBe('Side by side');
+    // 1920 / 2 = 960 px slots; 800 px wide art fits, the 800 px tall art fits 1080: never enlarged
+    expect(p.avatars).toEqual([{ x: 1440, y: 1080, scale: 1, flip: true }, { x: 480, y: 1080, scale: 1, flip: false }]);
+  });
+  test('too wide for its slot: scaled down to fit', () => {
+    const ep = { ...createEpisode('short'), avatars: [avatar('a', 100), avatar('b', 900)] };
+    const [p] = builtInPresets(ep, ep.avatars.map(a => ({ id: a.id, rect: avatarRect(a.layout, art) })));
+    // 540 px slots: half the art (400 px at scale 1) must fit in 270 px
+    expect(p.avatars.map(l => l.scale)).toEqual([0.675, 0.675]);
+    expect(p.avatars.map(l => l.x)).toEqual([270, 810]);
+    expect(p.avatars.map(l => l.y)).toEqual([1920, 1920]);
+  });
+  test('none for fewer than two Avatars', () => {
+    expect(builtInPresets({ ...createEpisode('landscape'), avatars: [avatar('a', 1)] }, [])).toEqual([]);
   });
 });

@@ -28,8 +28,8 @@ test('the Episode page lays out palette, preview, transport, overview, grouped l
   const palette = page.getByRole('complementary', { name: 'Palette' });
   for (const h of ['Motions', 'Expressions', 'Poses · Nur', 'Poses · Sam', 'Mute-mouth', 'Overlays', 'Backgrounds']) await expect(palette.getByRole('heading', { name: h, exact: true })).toBeVisible();
   await expect(palette.getByText('greet', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
-  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('/ 01:00:00');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00.00');
+  await expect(page.getByRole('toolbar', { name: 'Transport' })).toContainText('/ 01:00.00');
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Nothing selected.');
   await expect(page.getByTestId('stage')).toBeVisible();
   // lanes: eight groups, one sub-row per Avatar for the Avatar kinds, two Overlay lanes
@@ -73,17 +73,17 @@ test('the playhead, zoom and overview window follow the keys and the mouse', asy
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(base + '/episode/tl-demo');
   const time = page.getByTestId('timecode');
-  await expect(time).toHaveText('00:00:00');
-  await page.keyboard.press('ArrowRight'); await expect(time).toHaveText('00:00:01');
-  await page.keyboard.press('Shift+ArrowRight'); await expect(time).toHaveText('00:01:01');
-  await page.keyboard.press('ArrowDown'); await expect(time).toHaveText('00:03:00');     // next edit point: the nod at 90
-  await page.keyboard.press('ArrowUp'); await expect(time).toHaveText('00:00:00');
-  await page.keyboard.press('End'); await expect(time).toHaveText('01:00:00');
-  await page.keyboard.press('Home'); await expect(time).toHaveText('00:00:00');
+  await expect(time).toHaveText('00:00.00');
+  await page.keyboard.press('ArrowRight'); await expect(time).toHaveText('00:00.01');
+  await page.keyboard.press('Shift+ArrowRight'); await expect(time).toHaveText('00:01.01');
+  await page.keyboard.press('ArrowDown'); await expect(time).toHaveText('00:03.00');     // next edit point: the nod at 90
+  await page.keyboard.press('ArrowUp'); await expect(time).toHaveText('00:00.00');
+  await page.keyboard.press('End'); await expect(time).toHaveText('01:00.00');
+  await page.keyboard.press('Home'); await expect(time).toHaveText('00:00.00');
   // clicking the ruler moves the playhead
   const ruler = page.getByTestId('ruler'), rb = (await ruler.boundingBox())!;
   await page.mouse.click(rb.x + rb.width / 2, rb.y + 5);
-  await expect(time).not.toHaveText('00:00:00');
+  await expect(time).not.toHaveText('00:00.00');
   await page.keyboard.press('Home');
 
   // zooming in narrows the overview window; dragging it scrolls the timeline
@@ -118,7 +118,7 @@ test('a new Episode with no Avatars opens; a file from a newer app or with error
   json(path.join(W, 'episodes/tl-empty/episode.json'), createEpisode('landscape'));
   await page.goto(base + '/episode/tl-empty');
   await expect(page.locator('.group-toggle')).toHaveCount(8);
-  await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00.00');
   // another Episode in the same tab starts fresh
   json(path.join(W, 'episodes/tl-newer/episode.json'), { ...createEpisode('landscape'), schemaVersion: 99, avatars: [{ renamed: true }] });
   await page.goto(base + '/episode/tl-newer');
@@ -138,7 +138,7 @@ test('browser shortcuts and focused controls keep their keys', async ({ page }) 
   const fitted = (await win.boundingBox())!.width;
   await page.keyboard.press('Control+Equal');                 // browser zoom, not the timeline's
   await page.keyboard.press('Alt+ArrowRight');
-  await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00.00');
   expect(Math.abs((await win.boundingBox())!.width - fitted)).toBeLessThan(2);
   // Tab from a focused button moves focus; the target Avatar stays
   await page.getByRole('button', { name: 'Zoom in' }).focus();

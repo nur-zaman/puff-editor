@@ -14,6 +14,7 @@ import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
 import { LayoutMenu } from './LayoutMenu';
+import { builtInPresets } from '../scene/layout';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -25,7 +26,7 @@ import { Inspector } from './Inspector';
 import { editPoints, GROUPS, itemTicks, stepEditPoint, type GroupKind, type LaneRow } from './lanes';
 import { ITEM_LABEL, LANES_FOR, MOTION_KINDS, Palette, readDrop, type PaletteItem } from './Palette';
 import { HEADER_WIDTH, Timeline, type GestureMode, type Interact, type Selection } from './Timeline';
-import { clampView, fitView, timecode, xToFrame, zoomAround, type View } from './view';
+import { clampView, fitView, timecode, TIMECODE_HELP, xToFrame, zoomAround, type View } from './view';
 
 const ZOOM_STEP = 1.5;
 const AUTOSAVE_MS = 2000;
@@ -120,6 +121,11 @@ export function Editor({ data }: { data: EpisodeData }) {
   const [target, setTarget] = useState(0);
   const [motionKind, setMotionKind] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  // whether the playhead moved since the selection was made: then digits only pick the next Motion
+  // kind (#74); declared in this order so a selection made with a move (M at the playhead) counts as after it
+  const movedSinceSelect = useRef(false);
+  useEffect(() => { movedSinceSelect.current = true; }, [playhead]);
+  useEffect(() => { movedSinceSelect.current = false; }, [selection]);
   const setView = useCallback((v: View) => { setFitted(false); setViewRaw(clampView(v, length)); }, [length]);
   const [main, setMain] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -386,11 +392,12 @@ export function Editor({ data }: { data: EpisodeData }) {
         case '-': case '_': setView(zoomAround(view, 1 / ZOOM_STEP, playhead, length)); break;
         case '\\': setFitted(true); setViewRaw(fitView(length, width)); break;
         default:
-          if (/^[1-6]$/.test(e.key)) {
+          if (/^[1-9]$/.test(e.key) && Number(e.key) <= MOTION_KINDS.length) {
             const kind = Number(e.key) - 1;
             setMotionKind(kind);
-            // retypes a selected Motion
-            if (selection?.kind === 'motion' && editable) commit(updateItem(doc, selection, { motion: MOTION_KINDS[kind] }));
+            // retypes the selected Motion, unless the playhead moved away since it was selected (#74)
+            const m = selection?.kind === 'motion' ? doc.avatars.find(a => a.id === selection.avatarId)?.motions.find(x => x.id === selection.id) : undefined;
+            if (m && editable && (!movedSinceSelect.current || m.at === playhead)) commit(updateItem(doc, selection!, { motion: MOTION_KINDS[kind] }));
           } else handled = false;
       }
       if (handled) e.preventDefault();
@@ -421,9 +428,9 @@ export function Editor({ data }: { data: EpisodeData }) {
     <header className="episode-bar">
       <Link href="/">← Home</Link>
       <h1>{id}</h1>
-      <span className="muted">{episode.width}×{episode.height} · {timecode(length)}</span>
+      <span className="muted" title={`Frame size · length in ${TIMECODE_HELP}`}>{episode.width}×{episode.height} · {timecode(length)}</span>
       <span className="spacer" />
-      <LayoutMenu episode={episode} editable={editable} commit={commit} />
+      <LayoutMenu episode={episode} editable={editable} commit={commit} builtIns={() => builtInPresets(episode, player?.avatarRects() ?? [])} />
       <RenderMenu episodeId={id} episode={doc} marks={marks} editable={editable} token={() => lockRef.current.token()} />
       <span className={`save-status${status.error ? ' error' : ''}`} data-testid="save-status" role={status.error ? 'alert' : undefined} title={status.error ? status.text : undefined}>{status.text}</span>
       <button type="button" onClick={undo} disabled={!editable || !history.current.canUndo} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
@@ -452,7 +459,7 @@ export function Editor({ data }: { data: EpisodeData }) {
     </section>
     <div className="transport" role="toolbar" aria-label="Transport">
       <button type="button" aria-label={rate ? 'Pause' : 'Play'} onClick={() => setRate(r => r ? 0 : 1)}>{rate ? '❚❚' : '▶︎'}</button>
-      <output className="timecode" data-testid="timecode">{timecode(playhead)}</output>
+      <output className="timecode" data-testid="timecode" title={TIMECODE_HELP}>{timecode(playhead)}</output>
       <span className="muted">/ {timecode(length)}</span>
       {rate !== 0 && rate !== 1 && <span className="badge" data-testid="rate">{rate > 0 ? '' : '◀ '}{Math.abs(rate)}×</span>}
       <button type="button" aria-pressed={loop} aria-label="Loop" title="Loop (Ctrl+L)" className={loop ? 'on' : ''} onClick={() => setLoop(l => !l)}>⟲</button>
@@ -460,7 +467,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       <ShortMenu episodeId={id} episode={doc} marks={marks} />
       <button type="button" className="target" onClick={() => nextTarget(1)} disabled={doc.avatars.length < 2} title="Next target Avatar for new items (] next, [ previous)">
         target: <b style={{ color: avatarColor(target) }}>{targetAvatar ? names[targetAvatar.id] : 'none'}</b></button>
-      <span className="muted small">next Motion: <b>{MOTION_KINDS[motionKind]}</b></span>
+      <span className="muted small" title={`1–${Math.min(9, MOTION_KINDS.length)} pick the next Motion: ${MOTION_KINDS.slice(0, 9).map((k, i) => `${i + 1} ${k}`).join(', ')}. They also retype a selected Motion, unless the playhead moved since it was selected.`}>next Motion: <b>{MOTION_KINDS[motionKind]}</b></span>
       <span className="zoom">
         <button type="button" aria-label="Zoom out" onClick={() => setView(zoomAround(view, 1 / ZOOM_STEP, playhead, length))}>−</button>
         <button type="button" aria-label="Fit Episode" onClick={() => { setFitted(true); setViewRaw(fitView(length, width)); }}>fit</button>

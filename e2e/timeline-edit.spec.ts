@@ -125,7 +125,7 @@ test('the §8 shortcuts: marks, ranges from I→O, retype, split, delete, transp
   await open(page);
   await playheadTo(page, 60); await page.keyboard.press('i');
   await playheadTo(page, 120); await page.keyboard.press('o');
-  await expect(page.getByTestId('marks')).toHaveText('in 00:02:00 · out 00:04:00');
+  await expect(page.getByTestId('marks')).toHaveText('in 00:02.00 · out 00:04.00');
   await expect(page.getByTestId('io-range')).toBeVisible();
   await page.keyboard.press('e');
   await expect(page.getByRole('spinbutton', { name: 'Start' })).toHaveValue('60');
@@ -150,7 +150,7 @@ test('the §8 shortcuts: marks, ranges from I→O, retype, split, delete, transp
   await page.keyboard.press('Home');
   await page.locator('.timeline-area').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press(' ');
-  await expect(page.getByTestId('timecode')).not.toHaveText('00:00:00');
+  await expect(page.getByTestId('timecode')).not.toHaveText('00:00.00');
   await page.keyboard.press('k');
   const stopped = await page.getByTestId('timecode').textContent();
   await page.waitForTimeout(250);
@@ -160,7 +160,7 @@ test('the §8 shortcuts: marks, ranges from I→O, retype, split, delete, transp
   await page.keyboard.press(' ');
   for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');
   await page.keyboard.press('k');
-  await expect(page.getByTestId('timecode')).toHaveText(/^00:1\d:/);
+  await expect(page.getByTestId('timecode')).toHaveText(/^00:1\d\./);
   await page.keyboard.press('l'); await page.keyboard.press('l');
   await expect(page.getByTestId('rate')).toHaveText('2×');
   await page.keyboard.press('j');
