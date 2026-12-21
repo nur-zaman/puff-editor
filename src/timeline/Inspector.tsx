@@ -1,6 +1,7 @@
 // The inspector (spec §8, §4, §5, §10): the selected item's properties, the target Avatar's
 // settings, and the Episode's Talking gate. Every change is one undo step; the gate sliders update
 // the lip sync curve and Talking bands live while dragging and commit on release.
+import { MAX_SCALE, MIN_SCALE } from '../scene/layout';
 import { useEffect, useState, type ReactNode } from 'react';
 import { autoLevelGain, applyAutoLevel } from '../audio/level';
 import { updateAvatar } from '../episode/edits';
@@ -131,6 +132,14 @@ function AvatarFields({ episode, data, derived, names, editable, commit, hint, a
       onCommit={n => change(a => ({ ...a, speaker: { ...a.speaker, volumeDb: n, volumeSetByHand: true } }))}
       suffix={<span className="muted small">dB{avatar.speaker.volumeSetByHand ? ' (set by hand)' : ''}</span>} />
     <button type="button" disabled={!editable} onClick={relevel}>Re-level</button>
+    <h4 className="layout-fields-title">Layout <span className="muted small">(drag in the preview)</span></h4>
+    <div className="layout-fields" data-testid="layout-fields">
+      <NumberField label="X" value={avatar.layout.x} disabled={!editable} onCommit={n => change(a => ({ ...a, layout: { ...a.layout, x: Math.round(n) } }))} />
+      <NumberField label="Y" value={avatar.layout.y} disabled={!editable} onCommit={n => change(a => ({ ...a, layout: { ...a.layout, y: Math.round(n) } }))} />
+      <NumberField label="Scale" value={avatar.layout.scale} step={0.01} min={MIN_SCALE} max={MAX_SCALE} disabled={!editable}
+        onCommit={n => change(a => ({ ...a, layout: { ...a.layout, scale: Math.round(n * 1000) / 1000 } }))} />
+      <Toggle label="Flip" checked={avatar.layout.flip} disabled={!editable} onChange={v => change(a => ({ ...a, layout: { ...a.layout, flip: v } }))} />
+    </div>
     <p className="small"><a href={`/rig/${encodeURIComponent(avatar.characterId)}/${encodeURIComponent(avatar.initialPoseId)}`} target="_blank" rel="noreferrer">Edit Pose ↗</a></p>
   </section>;
 }

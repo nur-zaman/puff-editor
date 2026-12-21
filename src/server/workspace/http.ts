@@ -16,6 +16,7 @@ import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
 import { makeShort } from './short';
+import { LayoutPresets } from './layouts';
 
 const TYPES: Record<string, string> = {
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -45,6 +46,9 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     async () => JSON.parse(await readFile(join(options.appRoot ?? process.cwd(), 'samples/miko-qipao/rig.json'), 'utf8')));
   const locks = new LockTable(options.now);
   const events = new EventHub();
+  const layouts = new LayoutPresets(root);
+  // the change is already written: a failed re-read for the event mustn't turn it into an error
+  const announceLayouts = () => layouts.list().then(presets => events.send('layouts', { presets }), () => undefined);
   const media = new MediaPipeline((dir, event) => events.send('media-progress', { episodeId: basename(dir), ...event }));
   // builds missing caches in the background; failures reach the editor as events
   const prepareLater = (id: string, entries: Iterable<MediaEntry>) => {
@@ -182,6 +186,19 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         await store.deletePose(p[0], p[1]);
         locks.drop(`pose:${p[0]}/${p[1]}`);       // an open rig editor turns read-only at its next heartbeat
         json(200, { deleted: p[1] }); return true;
+      }
+
+      // Layout presets: Workspace-wide, so no Episode lock; open editors refresh from the event
+      if ((p = route('GET', 'layouts'))) { json(200, { presets: await layouts.list() }); return true; }
+      if ((p = route('POST', 'layouts'))) {
+        const preset = await layouts.save(await body(req));
+        await announceLayouts();
+        json(201, { preset }); return true;
+      }
+      if ((p = route('DELETE', 'layouts/:'))) {
+        if (!await layouts.delete(p[0])) throw new StoreError(404, `Layout preset ${p[0]} not found.`);
+        await announceLayouts();
+        json(200, { deleted: true }); return true;
       }
 
       // Episodes
