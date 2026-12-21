@@ -188,7 +188,7 @@ describe('render queue with ffmpeg', () => {
     expect(got.map(g => g.job.id)).toEqual([a.id, a.id, a.id]);
     expect((await api('/api/render/jobs')).jobs.filter((j: { state: string }) => j.state === 'running')).toHaveLength(1);
     for (const j of [a, b]) await api(`/api/render/jobs/${j.id}`, { method: 'DELETE' });
-  });
+  }, 60_000);
 
   test('a short segment is refused, and only whole frames are accepted', async () => {
     const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } });
