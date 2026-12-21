@@ -15,6 +15,7 @@ import { MediaPipeline, sweepScratch } from '../media/pipeline';
 import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
+import { makeShort } from './short';
 
 const TYPES: Record<string, string> = {
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
@@ -209,6 +210,11 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         catch (error) { throw new StoreError(422, `Could not import ${name}: ${(error as Error).message}`); }
         prepareLater(p[0], [entry]);
         json(201, { entry }); return true;
+      }
+      if ((p = route('POST', 'episodes/:/short'))) {
+        const b = await body(req);
+        json(201, await makeShort(store, media, p[0], { id: String(b.id ?? ''), inFrame: Number(b.inFrame), outFrame: Number(b.outFrame), episode: b.episode }));
+        return true;
       }
       if ((p = route('POST', 'episodes/:/prepare'))) {
         const entries = mediaOf(await body(req));

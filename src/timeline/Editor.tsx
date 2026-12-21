@@ -9,6 +9,7 @@ import type { Episode } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
+import { ShortMenu } from './ShortMenu';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -431,6 +432,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       {rate !== 0 && rate !== 1 && <span className="badge" data-testid="rate">{rate > 0 ? '' : '◀ '}{Math.abs(rate)}×</span>}
       <button type="button" aria-pressed={loop} aria-label="Loop" title="Loop (Ctrl+L)" className={loop ? 'on' : ''} onClick={() => setLoop(l => !l)}>⟲</button>
       {(marks.in !== null || marks.out !== null) && <span className="muted small" data-testid="marks">in {marks.in === null ? '—' : timecode(marks.in)} · out {marks.out === null ? '—' : timecode(marks.out)}</span>}
+      <ShortMenu episodeId={id} episode={doc} marks={marks} />
       <span className="target">target: <b style={{ color: avatarColor(target) }}>{targetAvatar ? names[targetAvatar.id] : 'none'}</b></span>
       <span className="muted small">next Motion: <b>{MOTION_KINDS[motionKind]}</b></span>
       <span className="spacer" />

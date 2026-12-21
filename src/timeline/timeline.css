@@ -126,3 +126,13 @@
 .render-jobs { margin: 4px 0 0; padding: 4px 8px 0 20px; border-top: 1px solid #3a3a44; font-size: 12px; }
 .render-status, .render-done { font-size: 12px; color: #9fd8a0; }
 .render-error { font-size: 12px; color: #ffcf6b; max-width: 320px; }
+
+/* make short (spec §12) */
+.short-menu { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.short-form { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 280px; gap: 8px; padding: 10px; }
+.short-form p { margin: 0; }
+.short-form label { display: flex; align-items: center; gap: 8px; }
+.short-form input { flex: 1; }
+.short-form .row { display: flex; gap: 8px; }
+.short-form .row button { border: 1px solid #44444f !important; background: #2e2e38 !important; text-align: center; }
+.short-form .row button.primary { background: #3d4a8a !important; }
