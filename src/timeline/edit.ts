@@ -2,7 +2,7 @@
 import { resolvePoses } from '../avatar/poses';
 import { fitExpression, normalizeMuteMouth, updateAvatar } from '../episode/edits';
 import { episodeIds, newId } from '../episode/ids';
-import { DEFAULT_CROSSFADE_FRAMES, DEFAULT_EXPRESSION_FADE, FPS, type Avatar, type Clip, type Episode, type OverlayClip } from '../episode/types';
+import { DEFAULT_CROSSFADE_FRAMES, DEFAULT_EXPRESSION_FADE, FPS, type Avatar, type Box, type Clip, type Episode, type OverlayClip } from '../episode/types';
 
 export type AvatarItemKind = 'motion' | 'expression' | 'pose' | 'mute';
 export type ItemRef = { kind: AvatarItemKind; avatarId: string; id: string } | { kind: 'overlay'; lane: number; id: string } | { kind: 'background'; id: string };
@@ -127,7 +127,12 @@ export function updateItem(ep: Episode, ref: ItemRef, patch: Record<string, unkn
     const moved = setSpan(ep, ref, start, end, { commit: true, trim: s0 !== undefined && e0 === undefined });
     return Object.keys(rest).length ? updateItem(moved, ref, rest) : moved;
   }
-  if (ref.kind === 'overlay' || ref.kind === 'background') return mapClip(ep, ref, c => ({ ...c, ...patch }) as Clip);
+  if (ref.kind === 'overlay' || ref.kind === 'background') return mapClip(ep, ref, c => {
+    const next = { ...c, ...patch } as Clip;
+    // an Overlay leaving cutaway needs a box to be valid (spec §2)
+    if (ref.kind === 'overlay' && 'placement' in next && next.placement !== 'cutaway' && !(next as OverlayClip).box) return { ...next, box: defaultBox(ep, next.media) } as Clip;
+    return next;
+  });
   return updateAvatar(ep, ref.avatarId, a => {
     const apply = <T extends { id: string }>(list: T[]) => list.map(x => x.id === ref.id ? { ...x, ...patch } : x);
     switch (ref.kind) {
@@ -186,7 +191,23 @@ export function addPoseSwitch(ep: Episode, avatarId: string, at: number, poseId:
   return { episode: updateAvatar(ep, avatarId, x => ({ ...x, poseSwitches: [...x.poseSwitches, { id, at, poseId, transition: 'crossfade' as const, fadeFrames: DEFAULT_CROSSFADE_FRAMES }].sort((p, q) => p.at - q.at) })), ref: { kind: 'pose', avatarId, id } };
 }
 
-/** A clip of `media` from `start`: video for its length, a still for 5 s. */
+/** Share of the frame a new Overlay box may take at most, so the Avatars stay in view. */
+export const DEFAULT_BOX_FRACTION = 0.5;
+
+/**
+ * The box a new Overlay gets: the media's own size (never enlarged), shrunk to fit half the frame
+ * each way, centred. Media without a known size gets a frame-shaped box at half size.
+ */
+export function defaultBox(ep: Episode, media: string): Box {
+  const m = ep.media[media];
+  const mw = m?.width ?? 0, mh = m?.height ?? 0;
+  const [w0, h0] = mw > 0 && mh > 0 ? [mw, mh] : [ep.width, ep.height];
+  const fit = Math.min(1, ep.width * DEFAULT_BOX_FRACTION / w0, ep.height * DEFAULT_BOX_FRACTION / h0);
+  const w = Math.max(1, Math.round(w0 * fit)), h = Math.max(1, Math.round(h0 * fit));
+  return { x: Math.round((ep.width - w) / 2), y: Math.round((ep.height - h) / 2), w, h };
+}
+
+/** A clip of `media` from `start`: video for its length, a still for 5 s. Overlays get a default box. */
 export function addClip(ep: Episode, where: { kind: 'overlay'; lane: number } | { kind: 'background' }, media: string, start: number): Added {
   const entry = ep.media[media];
   if (!entry || entry.kind === 'audio') return { episode: ep, ref: null, error: 'Overlays and Backgrounds take images or video.' };
@@ -194,7 +215,8 @@ export function addClip(ep: Episode, where: { kind: 'overlay'; lane: number } | 
   start = Math.max(0, Math.round(start));
   const clip: Clip = { id, media, start, end: start + (entry.kind === 'video' && entry.durationFrames > 0 ? entry.durationFrames : DEFAULT_STILL_FRAMES), sourceIn: 0, loop: false };
   if (where.kind === 'background') return { episode: { ...ep, background: [...ep.background, clip].sort((p, q) => p.start - q.start) }, ref: { kind: 'background', id } };
-  const overlays = ep.overlays.length > where.lane ? ep.overlays.map((l, i) => i === where.lane ? [...l, { ...clip, placement: 'above' as const }] : l) : [...ep.overlays, [{ ...clip, placement: 'above' as const }]];
+  const overlay: OverlayClip = { ...clip, placement: 'above', box: defaultBox(ep, media) };
+  const overlays = ep.overlays.length > where.lane ? ep.overlays.map((l, i) => i === where.lane ? [...l, overlay] : l) : [...ep.overlays, [overlay]];
   return { episode: { ...ep, overlays }, ref: { kind: 'overlay', lane: Math.min(where.lane, overlays.length - 1), id } };
 }
 
