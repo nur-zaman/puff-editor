@@ -1,6 +1,6 @@
 // Layout presets (spec §8, product decisions): save the Avatars' placements under a name and apply
 // them to another Episode of the same frame size, by Avatar order. Presets are Workspace-wide.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Episode } from '../episode/types';
 import { applyPreset, matchingPresets, type LayoutPreset } from '../scene/layout';
 
@@ -9,6 +9,7 @@ export function LayoutMenu({ episode, editable, commit }: { episode: Episode; ed
   const [presets, setPresets] = useState<LayoutPreset[]>([]);
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const nameBox = useRef<HTMLInputElement>(null);
   // read each time the menu opens (no second event stream: a tab keeps one, and HTTP/1.1 allows
   // six connections per host across all tabs)
   const load = () => fetch('/api/layouts').then(async r => {
@@ -30,14 +31,15 @@ export function LayoutMenu({ episode, editable, commit }: { episode: Episode; ed
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim()) { setError('Give the preset a name.'); return; }
+    if (!name.trim()) { setError('Give the preset a name.'); nameBox.current?.focus(); return; }
     const d = await call('/api/layouts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: name.trim(), width: episode.width, height: episode.height, avatars: episode.avatars.map(a => a.layout) }) });
     if (d) setName('');
   };
   return <div className="render-menu layout-menu">
     <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="menu">Layout ▾</button>
-    {open && <div className="context-menu render-dropdown" role="menu" aria-label="Layout presets">
+    {/* focusable, so a click on its text keeps the focus (and the keys) in the menu */}
+    {open && <div className="context-menu render-dropdown" role="menu" aria-label="Layout presets" tabIndex={-1}>
       {offered.length === 0 && <p className="muted small layout-empty">No presets for {episode.width}×{episode.height} yet.</p>}
       {offered.map(p => <span key={p.id} className="layout-preset">
         <button type="button" role="menuitem" disabled={!editable} onClick={() => { commit(applyPreset(episode, p)); setOpen(false); }}>
@@ -45,7 +47,7 @@ export function LayoutMenu({ episode, editable, commit }: { episode: Episode; ed
         <button type="button" aria-label={`Delete preset ${p.name}`} title="Delete preset" onClick={() => void call(`/api/layouts/${encodeURIComponent(p.id)}`, { method: 'DELETE' })}>×</button>
       </span>)}
       <form className="layout-save" onSubmit={e => void save(e)}>
-        <input value={name} onChange={e => setName(e.target.value)} placeholder="Preset name" aria-label="Preset name" />
+        <input ref={nameBox} value={name} onChange={e => setName(e.target.value)} placeholder="Preset name" aria-label="Preset name" autoFocus />
         <button type="submit">Save this Layout</button>
       </form>
       {error && <span className="render-error" role="alert">{error}</span>}

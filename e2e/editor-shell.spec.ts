@@ -40,3 +40,26 @@ test('a failed autosave shows in the header until an autosave succeeds (#62)', a
   await expect(status).toContainText('autosaved', { timeout: 8000 });
   await expect(status).not.toHaveClass(/error/);
 });
+
+test('the Layout menu name box takes the focus and its keys never run editor shortcuts (#64)', async ({ page }) => {
+  await open(page);
+  const motions = page.locator('[data-lane="motions:host"] [data-testid="motion"]');
+  await expect(motions).toHaveCount(2);
+  const name = page.getByRole('textbox', { name: 'Preset name' });
+  await page.getByRole('button', { name: 'Layout ▾' }).click();
+  await expect(name).toBeFocused();
+  // a click on the menu's text or its Save button, then typing: still nothing reaches the editor
+  await page.getByRole('button', { name: 'Save this Layout' }).click();
+  await expect(page.getByText('Give the preset a name.')).toBeVisible();
+  await expect(name).toBeFocused();
+  await page.getByText('Give the preset a name.').click();
+  await page.keyboard.type('Two-shot small left mes');
+  await page.getByRole('button', { name: 'Save this Layout' }).focus();
+  await page.keyboard.type('mesoli ');
+  await expect(motions).toHaveCount(2);
+  await expect(page.getByTestId('marks')).toHaveCount(0);
+  await expect(page.locator('[data-testid="expression"]')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await expect(page.getByTestId('timecode')).toHaveText('00:00:00');
+});

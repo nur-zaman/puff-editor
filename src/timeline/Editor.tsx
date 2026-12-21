@@ -9,6 +9,7 @@ import type { Episode } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
+import { keyPlace } from './keys';
 import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
@@ -332,7 +333,8 @@ export function Editor({ data }: { data: EpisodeData }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      const typing = !!t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable);
+      const place = keyPlace(t);
+      const typing = place === 'typing';
       const k = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
         if (e.altKey || typing) return;
@@ -343,6 +345,9 @@ export function Editor({ data }: { data: EpisodeData }) {
         return;   // other Ctrl/Meta combinations are the browser's
       }
       if (e.altKey || typing) return;
+      // a header menu or popup form keeps its keys: a name typed there never runs a shortcut (#64);
+      // Escape still closes the timeline's context menu
+      if (place === 'popup' && !(e.key === 'Escape' && menu)) return;
       if (e.key === 'Tab' && t && t !== document.body && t.closest('a, button, [tabindex]')) return;
       const step = e.shiftKey ? FPS : 1;
       const range = ioRange(playhead);
