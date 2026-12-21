@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { resolve, join } from 'node:path';
+import { resolve, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { createServer, resolveConfig, type ViteDevServer } from 'vite';
@@ -160,53 +160,86 @@ test('errors outside the repository or without a path use a safe project-relativ
   }
 });
 
-test('watch ignores hidden project paths while preserving existing exclusions and variant reloads after EBUSY', async () => {
+test('Vite does not watch project folders (open handles block renames on Windows) and keeps existing exclusions', async () => {
   const plugin = localProjectsPlugin(root);
   const config = await resolveConfig({ configFile: false, root, plugins: [plugin], server: { watch: { ignored: ['**/existing-ignore/**'] } } }, 'serve');
   const ignored = config.server.watch?.ignored as (string | ((path: string) => boolean))[];
   expect(ignored).toContain('**/existing-ignore/**');
   const excludes = ignored.find(value => typeof value === 'function') as (path: string) => boolean;
-  for (const path of ['projects/.studio-job-123', 'projects/.readme-tmp-123/built/base.png', 'projects/nova/variants/.scratch/image.png']) {
+  for (const path of ['projects', 'projects/nova/built/base.png', 'projects/nova/variants/mouth_a.png', 'projects/.studio-job-123']) {
     expect(excludes(resolve(root, path)), path).toBe(true);
   }
-  for (const path of ['projects', 'projects/nova/variants/mouth_a.png', 'projects/nova/built/sprites/sprites.json', 'src/editor/App.tsx']) {
-    expect(excludes(resolve(root, path)), path).toBe(false);
-  }
-  vi.useFakeTimers();
-  const watcher = Object.assign(new EventEmitter(), { add: vi.fn() });
-  const send = vi.fn(), warn = vi.fn(), httpServer = new EventEmitter();
-  const configure = plugin.configureServer as (server: ViteDevServer) => void;
-  configure({ watcher, ws: { send }, config: { logger: { warn } }, middlewares: { use: vi.fn() }, httpServer } as unknown as ViteDevServer);
-  expect(() => watcher.emit('error', Object.assign(new Error('private detail'), { code: 'EBUSY', path: resolve(root, 'projects/.studio-job-123') }))).not.toThrow();
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining('EBUSY'));
-  expect(warn.mock.calls[0][0]).not.toContain(root);
-  watcher.emit('all', 'change', resolve(root, 'projects/.studio-job-123/variants/mouth_a.png'));
-  watcher.emit('all', 'change', resolve(root, 'projects/nova/variants/mouth_a.png'));
-  watcher.emit('all', 'change', resolve(root, 'projects/nova/built/sprites/sprites.json'));
-  await vi.advanceTimersByTimeAsync(800);
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'custom', event: 'studio:variants-changed', data: { name: 'nova' } });
-  const response = await call('/__studio/projects'); expect(response.status).toBe(200);
-  watcher.emit('all', 'change', resolve(root, 'projects/nova/variants/mouth_a.png'));
-  httpServer.emit('close'); await vi.advanceTimersByTimeAsync(800);
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(excludes(resolve(root, 'src/editor/App.tsx'))).toBe(false);
 });
 
-test('the live watcher skips temporary directories and still detects new variants and sprite updates', async () => {
+test('a watch error is logged with its code and no absolute path, and watching resumes', async () => {
+  vi.useFakeTimers();
+  try {
+    const made: (EventEmitter & { close: () => void; onChange: (event: string, file: string) => void })[] = [];
+    const fakeWatch = ((_dir: string, _opts: unknown, onChange: (event: string, file: string) => void) => {
+      const w = Object.assign(new EventEmitter(), { close: vi.fn(), onChange }); made.push(w); return w;
+    }) as unknown as typeof import('node:fs').watch;
+    const plugin = localProjectsPlugin(root, undefined, fakeWatch);
+    const send = vi.fn(), warn = vi.fn();
+    (plugin.configureServer as (server: ViteDevServer) => void)({ ws: { send }, config: { logger: { warn }, server: { watch: {} } }, middlewares: { use: vi.fn() }, httpServer: null } as unknown as ViteDevServer);
+    expect(made).toHaveLength(1);
+    made[0].emit('error', Object.assign(new Error('private detail'), { code: 'EBUSY', path: resolve(root, 'projects/.studio-job-123') }));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('EBUSY'));
+    expect(warn.mock.calls[0][0]).not.toContain(root);
+    expect(made[0].close).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(made).toHaveLength(2);
+    made[1].onChange('change', join('nova', 'variants', 'mouth_a.png'));
+    await vi.advanceTimersByTimeAsync(800);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'custom', event: 'studio:variants-changed', data: { name: 'nova' } });
+    (plugin.closeBundle as () => void)();
+    made[1].emit('error', Object.assign(new Error('x'), { code: 'EBUSY' }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(made).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
+});
+
+test('the Vite ignore rule matches the forward-slash paths Vite passes on Windows', async () => {
+  const { default: config } = await import('../vite.config');
+  const ignored = (config as { server: { watch: { ignored: ((p: string) => boolean)[] } } }).server.watch.ignored[0];
+  const repo = resolve('.');
+  for (const dir of ['work', 'vendor', 'workspace', 'projects', 'test-results']) {
+    expect(ignored(resolve(repo, dir, 'a.png').replaceAll(sep, '/')), dir).toBe(true);
+    expect(ignored(resolve(repo, dir, 'a.png')), dir).toBe(true);
+  }
+  expect(ignored(resolve(repo, 'src/server/workspace/http.ts').replaceAll(sep, '/'))).toBe(false);
+  expect(ignored(resolve(repo, 'src/timeline/Editor.tsx'))).toBe(false);
+});
+
+test('the projects watcher reports variant and sprite changes once per project, skips hidden job folders, lets built/ be renamed, and stops on close', async () => {
   const stage = resolve(root, 'projects/.studio-job-123');
   await mkdir(resolve(stage, 'built'), { recursive: true });
-  await writeFile(resolve(stage, 'built/base.png'), 'scratch');
+  await mkdir(resolve(root, 'projects/nova/built/sprites'), { recursive: true });
   const server = await createServer({ configFile: false, root, cacheDir: resolve(root, '.vite'), plugins: [localProjectsPlugin(root)], server: { middlewareMode: true, hmr: false } });
+  const send = vi.spyOn(server.ws, 'send');
+  const changed = { type: 'custom', event: 'studio:variants-changed', data: { name: 'nova' } };
   try {
-    await vi.waitFor(() => expect(server.watcher.getWatched()[resolve(root, 'projects/nova/variants')]).toBeDefined());
-    expect(Object.keys(server.watcher.getWatched()).some(path => path.includes('.studio-job-123'))).toBe(false);
-    const send = vi.spyOn(server.ws, 'send');
+    // a rebuild publishes by renaming built/ while the server runs (EPERM on Windows under Vite's watcher)
+    await rename(resolve(root, 'projects/nova/built'), resolve(root, 'projects/nova/built-old'));
+    await rename(resolve(root, 'projects/nova/built-old'), resolve(root, 'projects/nova/built'));
+    await writeFile(resolve(stage, 'built/base.png'), 'scratch');
+    await writeFile(resolve(stage, 'variants.png'), 'scratch');
     await writeFile(resolve(root, 'projects/nova/variants/mouth_a.png'), 'new variant');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'custom', event: 'studio:variants-changed', data: { name: 'nova' } }), { timeout: 5000 });
+    await writeFile(resolve(root, 'projects/nova/variants/mouth_i.png'), 'new variant');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(changed), { timeout: 5000 });
+    // several writes in one burst are one reload; the job folder never reports
+    await new Promise(done => setTimeout(done, 1000));
+    expect(send.mock.calls.filter(([m]) => JSON.stringify(m) === JSON.stringify(changed))).toHaveLength(1);
+    expect(send.mock.calls.some(([m]) => JSON.stringify(m).includes('studio-job'))).toBe(false);
     send.mockClear();
     await writeFile(resolve(root, 'projects/nova/built/sprites/sprites.json'), '{"layers":{}}');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'custom', event: 'studio:variants-changed', data: { name: 'nova' } }), { timeout: 5000 });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(changed), { timeout: 5000 });
   } finally { await server.close(); }
-}, 15_000);
+  send.mockClear();
+  await writeFile(resolve(root, 'projects/nova/variants/mouth_o.png'), 'after close');
+  await new Promise(done => setTimeout(done, 1200));
+  expect(send).not.toHaveBeenCalled();
+}, 20_000);
 
 
 test('sample copies reserve unused names, carry edits and built assets, and reject invalid or redirected sources', async () => {
