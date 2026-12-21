@@ -8,6 +8,7 @@ import { EpisodeHistory } from '../episode/history';
 import type { Episode } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
+import { RenderMenu } from './RenderMenu';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -398,6 +399,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       <h1>{id}</h1>
       <span className="muted">{episode.width}×{episode.height} · {timecode(length)}</span>
       <span className="spacer" />
+      <RenderMenu episodeId={id} episode={doc} marks={marks} editable={editable} token={() => lockRef.current.token()} />
       <span className={`save-status${saveState.kind === 'error' ? ' error' : ''}`} data-testid="save-status">{status}</span>
       <button type="button" onClick={undo} disabled={!editable || !history.current.canUndo} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
       <button type="button" onClick={redo} disabled={!editable || !history.current.canRedo} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">↷</button>

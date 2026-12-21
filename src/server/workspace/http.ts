@@ -7,7 +7,10 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { MediaEntry } from '../../episode/types';
+import type { Episode, MediaEntry } from '../../episode/types';
+import { episodeLength } from '../../episode/edits';
+import { validateEpisode } from '../../episode/validate';
+import { RenderQueue } from '../render/queue';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
 import { EventHub } from './events';
 import { LockTable } from './locks';
@@ -28,11 +31,16 @@ export interface WorkspaceServerOptions {
   watch?: boolean;
   /** The app folder: the draft rig of a New Pose uses its bundled sample's mesh and view. */
   appRoot?: string;
+  /** Frames per render segment (spec §11: 1800); smaller only for checks. */
+  segmentFrames?: number;
 }
 
 export function createWorkspaceServer(root: string, options: WorkspaceServerOptions = {}) {
   root = resolve(root);
-  const store = new WorkspaceStore(root, options.renderingEpisodes,
+  const rendering = () => new Set([...(options.renderingEpisodes?.() ?? []), ...(renders?.renderingEpisodes() ?? [])]);
+  // eslint-disable-next-line prefer-const -- assigned once the events hub exists
+  let renders: RenderQueue | undefined;
+  const store = new WorkspaceStore(root, rendering,
     async () => JSON.parse(await readFile(join(options.appRoot ?? process.cwd(), 'samples/miko-qipao/rig.json'), 'utf8')));
   const locks = new LockTable(options.now);
   const events = new EventHub();
@@ -41,6 +49,9 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
   const prepareLater = (id: string, entries: Iterable<MediaEntry>) => {
     void media.prepare(store.episodeDir(id), entries).then(errors => { for (const error of errors) events.send('media-error', { episodeId: id, error }); });
   };
+  // render events go to every open tab after each batch of frames: they leave out the Episode snapshot
+  renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames });
+  const queue = renders;
   const swept = new Set<string>();
   const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.root); });
 
@@ -221,6 +232,39 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
       }
       if ((p = route('POST', 'trash/empty'))) { await store.emptyTrash(); json(200, { emptied: true }); return true; }
 
+      // Render queue (spec §11): the editor queues jobs, the /render page runs them
+      if ((p = route('POST', 'episodes/:/render'))) {
+        requireLock(p[0]);
+        const b = await body(req, 64 * 1024 * 1024);
+        const kind = b.kind === 'alpha' ? 'alpha' : b.kind === 'mp4' ? 'mp4' : null;
+        if (!kind) throw new StoreError(400, 'kind must be mp4 or alpha.');
+        const problems = validateEpisode(b.episode);
+        if (problems.length) throw new StoreError(400, `The Episode is invalid: ${problems.slice(0, 3).join('; ')}`);
+        const episode = b.episode as Episode;
+        const length = episodeLength(episode);
+        const r = b.range as { start?: unknown; end?: unknown } | undefined;
+        const range = r && Number.isInteger(r.start) && Number.isInteger(r.end) ? { start: r.start as number, end: Math.min(length, r.end as number) } : { start: 0, end: length };
+        json(201, { job: await queue.create(p[0], kind, episode, range) }); return true;
+      }
+      if ((p = route('GET', 'render/jobs'))) { json(200, { jobs: (await queue.list()).map(({ snapshot: _snapshot, ...rest }) => rest) }); return true; }
+      if ((p = route('POST', 'render/next'))) { json(200, { job: await queue.next() }); return true; }
+      if ((p = route('GET', 'render/jobs/:'))) { json(200, { job: await queue.get(p[0]) }); return true; }
+      if ((p = route('GET', 'render/jobs/:/changed-poses'))) { json(200, { changed: await queue.changedPoses(p[0]) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/restart'))) { json(200, { job: await queue.restart(p[0]) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/prepare'))) { json(200, { job: await queue.prepare(p[0]) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/audio'))) { json(200, { job: await queue.audio(p[0]) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/segments/:/start'))) { json(200, await queue.startSegment(p[0], Number(p[1]))); return true; }
+      if ((p = route('POST', 'render/jobs/:/segments/:/frames'))) {
+        if (req.headers['content-type'] !== 'application/octet-stream') throw new StoreError(400, 'Send raw RGBA frames as application/octet-stream.');
+        json(200, await queue.frames(p[0], Number(p[1]), req)); return true;
+      }
+      if ((p = route('POST', 'render/jobs/:/segments/:/end'))) { json(200, { job: await queue.endSegment(p[0], Number(p[1])) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/finalize'))) { json(200, await queue.finalize(p[0])); return true; }
+      if ((p = route('POST', 'render/jobs/:/fail'))) { json(200, { job: await queue.fail(p[0], String((await body(req)).error ?? 'The render page failed.')) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/cancel'))) { json(200, { job: await queue.cancel(p[0]) }); return true; }
+      if ((p = route('POST', 'render/jobs/:/resume'))) { json(200, { job: await queue.resume(p[0]) }); return true; }
+      if ((p = route('DELETE', 'render/jobs/:'))) { await queue.discard(p[0]); json(200, { discarded: p[0] }); return true; }
+
       // Locks
       if ((p = route('POST', 'locks'))) { const b = await body(req); json(200, locks.acquire(lockResource(b.kind, b.id), b.takeOver === true)); return true; }
       if ((p = route('POST', 'locks/:/heartbeat'))) { json(200, { held: locks.heartbeat(p[0]) }); return true; }
@@ -237,6 +281,6 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     }
   }
 
-  return { root, store, locks, events, media, ready, handle, close: () => events.close() };
+  return { root, store, locks, events, media, renders: queue, ready, handle, close: () => { events.close(); void queue.close(); } };
 }
 export type WorkspaceServer = ReturnType<typeof createWorkspaceServer>;

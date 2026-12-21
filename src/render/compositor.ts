@@ -163,16 +163,40 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
   };
   const clear = (r: number, g: number, b: number, a: number) => { gl.clearColor(r, g, b, a); gl.clear(gl.COLOR_BUFFER_BIT); };
 
-  function drawQuad(q: Quad) {
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, quadTex);
+  /**
+   * Stills (ImageBitmaps) never change: each is uploaded once (premultiplying a 1080p image on
+   * every frame cost ~100 ms). A texture not drawn for STILL_IDLE_FRAMES frames is deleted.
+   */
+  const stills = new Map<object, { tex: WebGLTexture; used: number }>();
+  const STILL_IDLE_FRAMES = 150;
+  let frameCount = 0;
+  const upload = (source: TexImageSource) => {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, q.source);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  };
+
+  function drawQuad(q: Quad) {
+    gl.activeTexture(gl.TEXTURE0);
+    const still = typeof ImageBitmap !== 'undefined' && q.source instanceof ImageBitmap;
+    if (still) {
+      let entry = stills.get(q.source);
+      if (!entry) {
+        entry = { tex: gl.createTexture()!, used: frameCount };
+        gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+        upload(q.source);
+        stills.set(q.source, entry);
+      }
+      entry.used = frameCount;
+      gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, quadTex);
+      upload(q.source);
+    }
     gl.useProgram(blit.p);
     gl.uniform1i(blit.u('uTex'), 0);
     gl.uniform1f(blit.u('uOpacity'), q.opacity ?? 1);
@@ -231,6 +255,8 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
      * on a transparent clear.
      */
     drawFrame(layers: FrameLayers, mode: CompositeMode) {
+      frameCount++;
+      for (const [source, { tex, used }] of stills) if (frameCount - used > STILL_IDLE_FRAMES) { gl.deleteTexture(tex); stills.delete(source); }
       begin(scene.draw);
       if (mode === 'alpha') clear(0, 0, 0, 0); else clear(0, 0, 0, 1);
       if (mode === 'mp4') for (const q of [...layers.background, ...layers.behind]) drawQuad(q);
@@ -293,6 +319,8 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
       pending.fill(null);
       for (const t of [scene, poseA, poseB, out]) t.destroy();
       gl.deleteTexture(quadTex);
+      for (const { tex } of stills.values()) gl.deleteTexture(tex);
+      stills.clear();
       for (const b of pbos) gl.deleteBuffer(b);
       gl.deleteBuffer(unit); gl.deleteVertexArray(vao);
       for (const p of [blit, mixer, final]) gl.deleteProgram(p.p);

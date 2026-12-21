@@ -2,7 +2,8 @@
 // Seeks restore a checkpoint and step forward (at most 59 steps); playback steps every tick up to
 // the clock and draws only the latest frame. A Web Worker fills the checkpoints.
 import { StaleCheckpointError, type AvatarFrame, type AvatarRuntime } from '../avatar/runtime';
-import { createCompositor, poseTransform, type AvatarDraw, type Compositor, type Quad } from '../render/compositor';
+import { avatarDraws, type Align } from '../render/avatarDraws';
+import { createCompositor, type Compositor, type Quad } from '../render/compositor';
 import { loadPoseDrawable, type LoadedPose } from '../render/poseDrawable';
 import { clipQuadsAt, type ClipQuads } from '../media/clipFrames';
 import { createMediaPool, type MediaPool } from '../media/decoder';
@@ -10,7 +11,7 @@ import { CHECKPOINT_EVERY, CheckpointStore, checkpointValid, invalidation, type 
 import { poseKey, SceneSim, type AvatarState, type SceneSource } from '../scene/sim';
 import type { FromWorker, ToWorker } from '../scene/checkpoint.worker';
 
-export interface Align { anchor: [number, number]; scale: number }
+export type { Align };
 export interface PreviewSource extends SceneSource {
   episodeId: string;
   /** Pose alignment by `characterId/poseId`. */
@@ -287,16 +288,7 @@ export class Preview {
     const src = this.source!, e = src.episode;
     const s = this.size.width / e.width;
     const scale = (q: Quad): Quad => ({ ...q, x: q.x * s, y: q.y * s, w: q.w * s, h: q.h * s });
-    const avatars: AvatarDraw[] = e.avatars.map(a => ({
-      poses: (frames.get(a.id)?.visible ?? []).flatMap(v => {
-        const d = this.drawable(a.id, a.characterId, v.poseId);
-        const align = src.align[poseKey(a.characterId, v.poseId)];
-        if (!d || !align) return [];
-        d.update(frames.get(a.id)!.P, v);
-        const layout = { x: a.layout.x * s, y: a.layout.y * s, scale: a.layout.scale * s, flip: a.layout.flip };
-        return [{ drawable: d, transform: poseTransform(align, layout, this.size.width, this.size.height), weight: v.weight }];
-      }),
-    }));
+    const avatars = avatarDraws(e, frames, (id, c, p) => this.drawable(id, c, p), src.align, this.size.width, this.size.height, s);
     const c = this.clips;
     this.comp.drawFrame({ background: c.background.map(scale), behind: c.behind.map(scale), avatars, above: c.above.map(scale), cutaways: c.cutaways.map(scale) }, 'mp4');
     this.comp.present();

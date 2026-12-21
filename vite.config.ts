@@ -23,6 +23,6 @@ export default defineConfig({
     },
   }],
   publicDir: 'samples',
-  build: { rollupOptions: { input: { editor: 'index.html' } } },
+  build: { rollupOptions: { input: { editor: 'index.html', render: 'render.html' } } },
   test: { include: ['tests/**/*.test.ts'] },
 });

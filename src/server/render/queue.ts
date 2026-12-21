@@ -1,0 +1,341 @@
+// The Workspace's render queue (spec §11): one job at a time, run by the /render page. Jobs live at
+// episodes/<id>/exports/.jobs/<jobId>/job.json, so a stopped server or a closed page resumes.
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
+import { join } from 'node:path';
+import type { Episode } from '../../episode/types';
+import { renderAlphaAudio, renderMasterAudio } from '../audio/mix';
+import type { MediaPipeline } from '../media/pipeline';
+import { tools } from '../media/tools';
+import { StoreError, type WorkspaceStore } from '../workspace/store';
+import { audioFile, encoderArgs, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
+
+/** A job that left the queue: finished (with its output) or discarded. */
+export interface RemovedJob { id: string; episodeId: string; removed: true; output?: string; warnings?: string[] }
+
+interface Writing { jobId: string; index: number; child: ChildProcessWithoutNullStreams; part: string; frames: number; done: Promise<void>; stderr: string }
+
+/** sha256 over a Pose's rig.json and every file under built/ (names and bytes). */
+async function hashPose(dir: string): Promise<string | null> {
+  const hash = createHash('sha256');
+  const files: string[] = [];
+  const walk = async (rel: string) => {
+    for (const entry of await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await walk(path); else files.push(path);
+    }
+  };
+  if (!existsSync(join(dir, 'rig.json'))) return null;
+  files.push('rig.json');
+  await walk('built');
+  for (const file of files.sort()) { hash.update(file); hash.update('\0'); hash.update(await readFile(join(dir, file))); }
+  return hash.digest('hex');
+}
+
+const usedPoses = (episode: Episode) => {
+  const keys = new Set<string>();
+  for (const a of episode.avatars) for (const poseId of [a.initialPoseId, ...a.poseSwitches.map(s => s.poseId)]) keys.add(`${a.characterId}/${poseId}`);
+  return [...keys].sort();
+};
+
+/** Frames per POST at most (the page sends 4; each 1080p frame is 8 MB). */
+export const MAX_BATCH_FRAMES = 16;
+
+export class RenderQueue {
+  private jobs = new Map<string, RenderJob>();
+  private writing: Writing | null = null;
+  private loaded: Promise<void>;
+
+  constructor(private store: WorkspaceStore, private media: MediaPipeline, private notify: (event: RenderJob | RemovedJob) => void,
+    private options: { segmentFrames?: number; now?: () => Date } = {}) {
+    this.loaded = this.load();
+  }
+
+  private jobDir(job: Pick<RenderJob, 'episodeId' | 'id'>) { return join(this.store.episodeDir(job.episodeId), 'exports', '.jobs', job.id); }
+
+  /** Every job on disk; one left running by a stopped server is queued again. */
+  private async load() {
+    for (const episodeId of await readdir(this.store.episodes).catch(() => [])) {
+      const jobs = join(this.store.episodes, episodeId, 'exports', '.jobs');
+      for (const id of await readdir(jobs).catch(() => [])) {
+        try {
+          const job = JSON.parse(await readFile(join(jobs, id, 'job.json'), 'utf8')) as RenderJob;
+          if (job.state === 'running') job.state = 'queued';
+          this.jobs.set(job.id, job);
+        } catch { /* not a job folder */ }
+      }
+    }
+  }
+
+  private async save(job: RenderJob) {
+    await mkdir(this.jobDir(job), { recursive: true });
+    const file = join(this.jobDir(job), 'job.json');
+    await writeFile(`${file}.tmp`, JSON.stringify(job, null, 2));
+    await rename(`${file}.tmp`, file);
+    this.notify(job);
+  }
+
+  async list() { await this.loaded; return [...this.jobs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)); }
+
+  /** Episodes with a queued or running job (their deletion is refused). */
+  renderingEpisodes() { return new Set([...this.jobs.values()].filter(j => j.state === 'queued' || j.state === 'running').map(j => j.episodeId)); }
+
+  async get(id: string) {
+    await this.loaded;
+    const job = this.jobs.get(id);
+    if (!job) throw new StoreError(404, 'Render job not found.');
+    return job;
+  }
+
+  async create(episodeId: string, kind: RenderKind, snapshot: Episode, range: { start: number; end: number }) {
+    await this.loaded;
+    if (!(range.end > range.start) || range.start < 0) throw new StoreError(400, 'The render range is empty.');
+    const poseHashes: Record<string, string> = {};
+    for (const key of usedPoses(snapshot)) {
+      const [c, p] = key.split('/');
+      const hash = await hashPose(this.store.poseDir(c, p)).catch(() => null);
+      if (hash) poseHashes[key] = hash;
+    }
+    const frames = range.end - range.start;
+    const estimate = estimateBytes(kind, snapshot.width, snapshot.height, frames);
+    const warnings: string[] = [];
+    const free = await this.freeBytes(this.store.episodeDir(episodeId));
+    if (free !== null && free < estimate) warnings.push(`This render needs about ${gb(estimate)} and only ${gb(free)} is free.`);
+    const job: RenderJob = {
+      id: `${(this.options.now?.() ?? new Date()).toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${randomUUID().slice(0, 8)}`,
+      episodeId, kind, range, snapshot, poseHashes, createdAt: (this.options.now?.() ?? new Date()).toISOString(),
+      state: 'queued', phase: null, segmentFrames: this.options.segmentFrames ?? SEGMENT_FRAMES, segmentsDone: [], audio: null, rendered: 0, error: null,
+      estimateBytes: estimate, warnings,
+    };
+    this.jobs.set(job.id, job);
+    await this.save(job);
+    return job;
+  }
+
+  private async freeBytes(dir: string) {
+    try { const s = await statfs(dir); return s.bavail * s.bsize; } catch { return null; }
+  }
+
+  /** The running job, else the first queued one (now running); null when there's nothing to do. */
+  /** The job to run: the running one, else the oldest queued. Calls are serialized, so two can't both take one queued job. */
+  next(): Promise<RenderJob | null> {
+    const result = this.nextChain.then(() => this.nextNow());
+    this.nextChain = result.then(() => undefined, () => undefined);
+    return result;
+  }
+  private nextChain: Promise<void> = Promise.resolve();
+  private async nextNow(): Promise<RenderJob | null> {
+    const jobs = await this.list();
+    const job = jobs.find(j => j.state === 'running') ?? jobs.find(j => j.state === 'queued') ?? null;
+    if (job && job.state !== 'running') { job.state = 'running'; await this.save(job); }
+    return job;
+  }
+
+  private async running(id: string) {
+    const job = await this.get(id);
+    if (job.state !== 'running') throw new StoreError(409, job.state === 'cancelled' ? 'The job was cancelled.' : `The job is ${job.state}.`);
+    return job;
+  }
+
+  /** Library Poses whose files changed since the job was made (resume warns about them). */
+  async changedPoses(id: string) {
+    const job = await this.get(id);
+    const changed: string[] = [];
+    for (const key of usedPoses(job.snapshot)) {
+      const [c, p] = key.split('/');
+      if ((await hashPose(this.store.poseDir(c, p)).catch(() => null) ?? undefined) !== job.poseHashes[key]) changed.push(key);
+    }
+    return changed;
+  }
+
+  /** Starts over with the current Library: drops the segments and records the new Pose hashes. */
+  async restart(id: string) {
+    const job = await this.get(id);
+    await this.killWriting(id);
+    for (const s of segments(job.range, job.segmentFrames)) await rm(join(this.jobDir(job), segmentFile(job.kind, s.index)), { force: true });
+    job.segmentsDone = []; job.rendered = 0; job.error = null;
+    for (const key of usedPoses(job.snapshot)) {
+      const [c, p] = key.split('/');
+      const hash = await hashPose(this.store.poseDir(c, p)).catch(() => null);
+      if (hash) job.poseHashes[key] = hash; else delete job.poseHashes[key];
+    }
+    await this.save(job);
+    return job;
+  }
+
+  async setPhase(id: string, phase: RenderJob['phase']) { const job = await this.running(id); job.phase = phase; await this.save(job); return job; }
+
+  /** Prepare: builds any missing cache the snapshot needs, through the normal pipeline. */
+  async prepare(id: string) {
+    const job = await this.setPhase(id, 'prepare');
+    const errors = await this.media.prepare(this.store.episodeDir(job.episodeId), Object.values(job.snapshot.media));
+    if (errors.length) { job.warnings.push(...errors.map(e => `Prepare: ${typeof e === 'string' ? e : JSON.stringify(e)}`)); await this.save(job); }
+    return job;
+  }
+
+  /** Audio (§10): the mix over the job's range, mastered for MP4, plain for Alpha. */
+  async audio(id: string) {
+    const job = await this.setPhase(id, 'audio');
+    if (job.audio && existsSync(join(this.jobDir(job), job.audio.file))) return job;
+    const dir = this.store.episodeDir(job.episodeId);
+    const inputs = job.snapshot.avatars.flatMap(a => {
+      const m = job.snapshot.media[a.speaker.media];
+      return m ? [{ path: join(dir, m.file), volumeDb: a.speaker.volumeDb }] : [];
+    });
+    const file = audioFile(job.kind), out = join(this.jobDir(job), file);
+    const result = job.kind === 'mp4' ? await renderMasterAudio(inputs, job.range, out) : await renderAlphaAudio(inputs, job.range, out);
+    job.audio = { file, warning: result.warning };
+    if (result.warning) job.warnings.push(result.warning);
+    await this.save(job);
+    return job;
+  }
+
+  /** Video: opens segment `index`'s encoder (a partial one from before is replaced). */
+  async startSegment(id: string, index: number) {
+    const job = await this.setPhase(id, 'video');
+    const seg = segments(job.range, job.segmentFrames)[index];
+    if (!seg) throw new StoreError(400, 'No such segment.');
+    await this.killWriting(id);
+    const final = join(this.jobDir(job), segmentFile(job.kind, index)), part = `${final}.part`;
+    const child = spawn(tools.ffmpeg, encoderArgs(job.kind, job.snapshot.width, job.snapshot.height, part), { windowsHide: true });
+    const writing: Writing = { jobId: id, index, child, part, frames: 0, stderr: '', done: Promise.resolve() };
+    child.stderr.on('data', (c: Buffer) => { writing.stderr = (writing.stderr + c.toString('utf8')).slice(-8000); });
+    child.stdin.on('error', () => undefined);   // a killed encoder: the frames POST reports it
+    writing.done = new Promise((done, fail) => {
+      child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+      child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${writing.stderr.trim().split('\n').slice(-2).join(' ')}`)));
+    });
+    writing.done.catch(() => undefined);
+    this.writing = writing;
+    return { segment: seg, frameBytes: job.snapshot.width * job.snapshot.height * 4 };
+  }
+
+  /** Writes a batch of raw frames to the open encoder, honouring backpressure (never buffered whole). */
+  async frames(id: string, index: number, req: IncomingMessage) {
+    const job = await this.running(id);
+    const w = this.writing;
+    if (!w || w.jobId !== id || w.index !== index) throw new StoreError(409, 'That segment is not open.');
+    const frameBytes = job.snapshot.width * job.snapshot.height * 4;
+    // gather the batch (a few frames) and write it whole: writing each small socket chunk and
+    // waiting for drain made the pipe ~40× slower on Windows
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+      bytes += chunk.length;
+      if (bytes > MAX_BATCH_FRAMES * frameBytes) throw new StoreError(413, `Send at most ${MAX_BATCH_FRAMES} frames per batch.`);
+      chunks.push(chunk);
+    }
+    if (bytes % frameBytes) throw new StoreError(400, 'A batch must hold whole frames.');
+    const cancelled = () => new StoreError(409, 'The job was cancelled.');
+    if (this.writing !== w) throw cancelled();
+    // a Cancel kills ffmpeg while this waits for drain: that is a cancel, not an encoder failure
+    try { if (!w.child.stdin.write(Buffer.concat(chunks, bytes))) await Promise.race([once(w.child.stdin, 'drain'), w.done]); }
+    catch (error) { throw this.writing !== w ? cancelled() : error; }
+    if (this.writing !== w) throw cancelled();
+    w.frames += bytes / frameBytes;
+    job.rendered = job.segmentsDone.reduce((n, i) => n + (segments(job.range, job.segmentFrames)[i].end - segments(job.range, job.segmentFrames)[i].start), 0) + w.frames;
+    this.notify(job);
+    return { frames: w.frames };
+  }
+
+  /** Closes the segment's encoder; the segment counts only once ffmpeg finished it. */
+  async endSegment(id: string, index: number) {
+    const job = await this.running(id);
+    const w = this.writing;
+    if (!w || w.jobId !== id || w.index !== index) throw new StoreError(409, 'That segment is not open.');
+    const seg = segments(job.range, job.segmentFrames)[index];
+    if (w.frames !== seg.end - seg.start) { await this.killWriting(id); throw new StoreError(400, `Segment ${index} got ${w.frames} of ${seg.end - seg.start} frames.`); }
+    w.child.stdin.end();
+    await w.done;
+    this.writing = null;
+    await rename(w.part, w.part.replace(/\.part$/, ''));
+    if (!job.segmentsDone.includes(index)) job.segmentsDone.push(index);
+    job.segmentsDone.sort((a, b) => a - b);
+    await this.save(job);
+    return job;
+  }
+
+  /** Finalize: concat (-c copy) + audio → a new file in exports/; the job folder goes on success. */
+  async finalize(id: string) {
+    const job = await this.setPhase(id, 'finalize');
+    const all = segments(job.range, job.segmentFrames);
+    if (job.segmentsDone.length !== all.length || !job.audio) throw new StoreError(409, 'The job has unfinished segments or no audio.');
+    const dir = this.jobDir(job), exports = join(this.store.episodeDir(job.episodeId), 'exports');
+    const list = join(dir, 'segments.txt');
+    await writeFile(list, all.map(s => `file '${segmentFile(job.kind, s.index)}'`).join('\n') + '\n');
+    const taken = new Set(await readdir(exports).catch(() => []));
+    const name = outputName(job.episodeId, job.kind, this.options.now?.() ?? new Date(), n => taken.has(n) || taken.has(`.${n}.part`));
+    const part = join(exports, `.${name}.part`);
+    await runFfmpeg(finalizeArgs(job.kind, list, join(dir, job.audio.file), part));
+    await rename(part, join(exports, name));
+    await rm(dir, { recursive: true, force: true });
+    this.jobs.delete(job.id);
+    this.notify({ id: job.id, episodeId: job.episodeId, removed: true, output: `exports/${name}`, warnings: job.warnings });
+    return { output: `exports/${name}`, warnings: job.warnings };
+  }
+
+  private async killWriting(jobId: string) {
+    const w = this.writing;
+    if (!w || w.jobId !== jobId) return;
+    this.writing = null;
+    w.child.stdin.destroy();
+    w.child.kill();
+    await w.done.catch(() => undefined);
+    await rm(w.part, { force: true });
+  }
+
+  /** Cancel: stops the current segment, deletes it, keeps the job resumable. */
+  async cancel(id: string) {
+    const job = await this.get(id);
+    await this.killWriting(id);
+    job.state = 'cancelled'; job.phase = null;
+    await this.save(job);
+    return job;
+  }
+
+  async resume(id: string) {
+    const job = await this.get(id);
+    if (job.state === 'running') return job;
+    job.state = 'queued'; job.error = null;
+    await this.save(job);
+    return job;
+  }
+
+  async fail(id: string, error: string) {
+    const job = await this.get(id);
+    // only a running job fails: a request that lost the race with Cancel (or a Resume after it)
+    // may report a failure, and the job stays as it is
+    if (job.state !== 'running') return job;
+    await this.killWriting(id);
+    job.state = 'failed'; job.error = error;
+    await this.save(job);
+    return job;
+  }
+
+  /** Discard: deletes the job and its folder. */
+  async discard(id: string) {
+    const job = await this.get(id);
+    await this.killWriting(id);
+    await rm(this.jobDir(job), { recursive: true, force: true });
+    this.jobs.delete(id);
+    this.notify({ id, episodeId: job.episodeId, removed: true });
+  }
+
+  async close() { if (this.writing) await this.killWriting(this.writing.jobId); }
+}
+
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+function runFfmpeg(args: string[]) {
+  return new Promise<void>((done, fail) => {
+    const child = spawn(tools.ffmpeg, args, { windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (c: Buffer) => { stderr = (stderr + c.toString('utf8')).slice(-8000); });
+    child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+    child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${stderr.trim().split('\n').slice(-2).join(' ')}`)));
+  });
+}
