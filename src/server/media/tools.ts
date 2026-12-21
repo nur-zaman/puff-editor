@@ -25,7 +25,8 @@ export function run(command: string, args: string[], { onStdout, onStderrLine, s
     child.stdout.on('data', (chunk: Buffer) => { if (onStdout) onStdout(chunk); else stdout += chunk.toString('utf8'); });
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
-      if (stderr.length < 64_000) stderr += text;
+      // keep the tail: ffmpeg's summaries (ebur128, astats) come last, after any decode warnings
+      stderr = (stderr + text).slice(-64_000);
       if (!onStderrLine) return;
       pending += text;
       const lines = pending.split(/\r?\n/);
