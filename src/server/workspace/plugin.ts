@@ -20,6 +20,10 @@ export function workspacePlugin(appRoot: string): Plugin & { workspace: () => Wo
       const renderStallMs = Number(process.env.PUFF_RENDER_STALL_MS) || undefined;
       server = createWorkspaceServer(root, { appRoot, segmentFrames, renderStallMs });
       vite.config.logger.info(`  Workspace: ${root}`);
+      // probe the GPU H.264 encoders now, not when the first render starts (#80)
+      void server.renders.videoEncoder().then(
+        c => vite.config.logger.info(`  Video encoder: ${c.encoder}${c.hardware ? ' (GPU)' : ''}, ${c.reason}`),
+        e => vite.config.logger.warn(`  Video encoder: ${e instanceof Error ? e.message : e}`));
       // the render page is its own lean entry (spec §11)
       vite.middlewares.use((req, _res, next) => { if (req.url === '/render' || req.url?.startsWith('/render?')) req.url = `/render.html${req.url.slice(7)}`; next(); });
       vite.middlewares.use((req, res, next) => { void server!.handle(req, res).then(handled => { if (!handled) next(); }, next); });

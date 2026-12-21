@@ -113,9 +113,13 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
   let { width, height } = size;
   const msaa = size.msaa ?? 0;
   canvas.width = width; canvas.height = height;
-  const context = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false, depth: false, stencil: false }) as GL | null;
+  // on a dual-GPU machine, ask for the discrete GPU (#80); the browser may still pick another one
+  const context = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false, depth: false, stencil: false, powerPreference: 'high-performance' }) as GL | null;
   if (!context) throw new Error('WebGL2 is not available.');
   const gl: GL = context;
+  const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+  /** The GPU that draws (e.g. "ANGLE (Intel, Intel(R) Arc(TM) B580 Graphics … D3D11)"). */
+  const gpu = String(gl.getParameter(debugInfo ? debugInfo.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? 'unknown');
   const samples = Math.min(msaa, gl.getParameter(gl.MAX_SAMPLES) as number);
   const blit = program(gl, QUAD_VS, BLIT_FS), mixer = program(gl, QUAD_VS, MIX_FS), final = program(gl, QUAD_VS, FINAL_FS);
   const unit = gl.createBuffer()!, vao = gl.createVertexArray()!;
@@ -233,7 +237,7 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, si
   }
 
   return {
-    gl, samples,
+    gl, samples, gpu,
     get width() { return width; },
     get height() { return height; },
     /** A new output size (the preview follows its panel): the targets are remade, Poses stay loaded. */

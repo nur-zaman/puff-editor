@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createWorkspaceServer, type WorkspaceServer } from '../src/server/workspace/http';
 import { createEpisode } from '../src/episode/create';
-import { encoderArgs, estimateBytes, outputName, segments } from '../src/server/render/jobs';
+import { encoderArgs, estimateBytes, outputName, parseEncoderOverride, segments } from '../src/server/render/jobs';
+import { chooseEncoder } from '../src/server/render/encoder';
 
 const W = 64, H = 36, FRAME = W * H * 4;
 /** An open segment fails its job after this long without frames (the real one is 2 min). */
@@ -49,8 +50,9 @@ async function run(kind: 'mp4' | 'alpha', range?: { start: number; end: number }
   expect((await post('/api/render/next')).job.id).toBe(job.id);
   await post(`/api/render/jobs/${job.id}/audio`);
   for (const s of segments(job.range, job.segmentFrames)) {
-    const { frameBytes } = await post(`/api/render/jobs/${job.id}/segments/${s.index}/start`);
+    const { frameBytes, encoder } = await post(`/api/render/jobs/${job.id}/segments/${s.index}/start`);
     expect(frameBytes).toBe(FRAME);
+    expect(encoder).toEqual(kind === 'mp4' ? { name: 'libx264', hardware: false } : { name: 'prores_ks', hardware: false });
     // batches of ~4 frames, as the page sends them
     for (let f = s.start; f < s.end; f += 4) await sendFrames(job.id, s.index, frames(Math.min(4, s.end - f), [200, 40, 40]));
     await post(`/api/render/jobs/${job.id}/segments/${s.index}/end`);
@@ -60,7 +62,7 @@ async function run(kind: 'mp4' | 'alpha', range?: { start: number; end: number }
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'puff-render-'));
-  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10, renderStallMs: STALL_MS });
+  ws = createWorkspaceServer(root, { watch: false, segmentFrames: 10, renderStallMs: STALL_MS, videoEncoder: 'libx264' });
   await ws.ready;
   http = createServer((req, res) => { void ws.handle(req, res); });
   await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
@@ -87,8 +89,38 @@ describe('render jobs (pure)', () => {
     expect(encoderArgs('mp4', 1920, 1080, 'o').join(' ')).toContain('setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709');
     expect(encoderArgs('mp4', 1920, 1080, 'o').join(' ')).toContain('-c:v libx264 -preset medium -crf 18 -profile:v high -an');
     expect(encoderArgs('alpha', 1920, 1080, 'o').join(' ')).toContain('-c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le -alpha_bits 16 -vendor apl0');
+    // a GPU encoder (#80): NV12 in, quality close to CRF 18, the BT.709 tags as options too
+    const qsv = encoderArgs('mp4', 1920, 1080, 'o', 'h264_qsv').join(' ');
+    expect(qsv).toContain('format=nv12,setparams=range=tv');
+    expect(qsv).toContain('-c:v h264_qsv -preset medium -global_quality 20 -profile:v high -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -an');
+    expect(encoderArgs('mp4', 1920, 1080, 'o', 'h264_nvenc').join(' ')).toContain('-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 19 -b:v 0');
+    expect(encoderArgs('mp4', 1920, 1080, 'o', 'h264_amf').join(' ')).toContain('-c:v h264_amf -quality quality -rc cqp -qp_i 18');
     // 30 min of ProRes 4444 at 1080p is tens of GB
     expect(estimateBytes('alpha', 1920, 1080, 54_000) / 1e9).toBeGreaterThan(20);
+  });
+});
+
+describe('the MP4 encoder (#80)', () => {
+  test('PUFF_VIDEO_ENCODER takes ffmpeg names and short ones; anything else is refused', () => {
+    expect(parseEncoderOverride(undefined)).toBeNull();
+    expect(parseEncoderOverride(' ')).toBeNull();
+    expect(parseEncoderOverride('qsv')).toBe('h264_qsv');
+    expect(parseEncoderOverride('H264_AMF')).toBe('h264_amf');
+    expect(parseEncoderOverride('nvenc')).toBe('h264_nvenc');
+    expect(parseEncoderOverride('x264')).toBe('libx264');
+    expect(parseEncoderOverride('cpu')).toBe('libx264');
+    expect(() => parseEncoderOverride('hevc_qsv')).toThrow(/PUFF_VIDEO_ENCODER=hevc_qsv is not one of/);
+  });
+
+  test('the first GPU encoder that encodes wins, in the order nvenc, qsv, amf; else libx264; an override skips the probe', async () => {
+    const tried: string[] = [];
+    const probe = (works: string[]) => async (e: string) => { tried.push(e); return works.includes(e); };
+    expect(await chooseEncoder('', probe(['h264_qsv', 'h264_amf']))).toMatchObject({ encoder: 'h264_qsv', hardware: true });
+    expect(tried).toEqual(['h264_nvenc', 'h264_qsv']);
+    expect(await chooseEncoder(undefined, probe([]))).toMatchObject({ encoder: 'libx264', hardware: false });
+    tried.length = 0;
+    expect(await chooseEncoder('amf', probe([]))).toEqual({ encoder: 'h264_amf', hardware: true, reason: 'set by PUFF_VIDEO_ENCODER' });
+    expect(tried).toEqual([]);
   });
 });
 

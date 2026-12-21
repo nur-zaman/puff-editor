@@ -456,6 +456,8 @@ ffmpeg -hide_banner -y -f rawvideo -pix_fmt rgba -s WxH -framerate 30 -i pipe:0
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -an seg_NNN.mov
 ```
 
+- **GPU H.264 encoder (#80):** at startup the server encodes five 1080p test frames with `h264_nvenc`, then `h264_qsv`, then `h264_amf`, and uses the first one that works. Otherwise it falls back to `libx264` as above. Listing encoders isn't enough, because ffmpeg builds list nvenc on machines without an NVIDIA GPU. The GPU encoders get NV12 input (still 4:2:0) and quality settings close to CRF 18: nvenc `-preset p5 -tune hq -rc vbr -cq 19 -b:v 0`, qsv `-preset medium -global_quality 20`, amf `-quality quality -rc cqp -qp_i 18 -qp_p 20 -qp_b 20`. They also get the BT.709 tags as output options. `PUFF_VIDEO_ENCODER` (`nvenc`, `qsv`, `amf`, `x264`/`cpu` or an ffmpeg name) skips the probe. A job records its encoder at its first segment and keeps it on Resume, so its segments always join with `-c copy`. The Alpha export stays ProRes 4444 on the CPU, because no GPU ProRes 4444 encoder is available. `/render` shows the encoder in use.
+- **Which GPU draws:** the WebGL compositor asks for `powerPreference: 'high-performance'`. On a dual-GPU Windows machine, Chrome may still draw on the integrated GPU. Windows' per-app graphics setting (Settings → System → Display → Graphics → the browser → High performance) decides. `/render` shows the GPU that draws (its WebGL renderer string) next to the encoder.
 - `setparams` is required. Without it, the stream tags are not BT.709.
 - Each x264 segment starts on an IDR frame. ProRes is intra-only, so its segments need nothing special.
 - At Finalize, the MP4 gets AAC 192k at 48 kHz stereo with `-movflags +faststart`, and the `.mov` gets `pcm_s24le`.

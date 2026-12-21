@@ -12,7 +12,8 @@ import { renderAlphaAudio, renderMasterAudio } from '../audio/mix';
 import type { MediaPipeline } from '../media/pipeline';
 import { missingToolMessage, rhubarbAvailable, startError, tools } from '../media/tools';
 import { StoreError, type WorkspaceStore } from '../workspace/store';
-import { audioFile, encoderArgs, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
+import { chooseEncoder, type EncoderChoice } from './encoder';
+import { audioFile, encoderArgs, isHardwareEncoder, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
 
 /** A job that left the queue: finished (with its output) or discarded. */
 export interface RemovedJob { id: string; episodeId: string; removed: true; output?: string; warnings?: string[] }
@@ -53,8 +54,18 @@ export class RenderQueue {
   private loaded: Promise<void>;
 
   constructor(private store: WorkspaceStore, private media: MediaPipeline, private notify: (event: RenderJob | RemovedJob) => void,
-    private options: { segmentFrames?: number; now?: () => Date; stallMs?: number } = {}) {
+    private options: { segmentFrames?: number; now?: () => Date; stallMs?: number; videoEncoder?: string } = {}) {
     this.loaded = this.load();
+  }
+  private encoderChoice: Promise<EncoderChoice> | null = null;
+
+  /**
+   * The MP4 encoder new jobs use, probed once (#80). The app calls this at startup so the probe is
+   * done before the first render; a bad PUFF_VIDEO_ENCODER fails the first MP4 segment with its message.
+   */
+  async videoEncoder() {
+    this.encoderChoice ??= chooseEncoder(this.options.videoEncoder ?? process.env.PUFF_VIDEO_ENCODER);
+    try { return await this.encoderChoice; } catch (e) { throw new StoreError(500, e instanceof Error ? e.message : String(e)); }
   }
 
   private jobDir(job: Pick<RenderJob, 'episodeId' | 'id'>) { return join(this.store.episodeDir(job.episodeId), 'exports', '.jobs', job.id); }
@@ -168,7 +179,7 @@ export class RenderQueue {
     const job = await this.get(id);
     await this.killWriting(id);
     for (const s of segments(job.range, job.segmentFrames)) await rm(join(this.jobDir(job), segmentFile(job.kind, s.index)), { force: true });
-    job.segmentsDone = []; job.rendered = 0; job.error = null;
+    job.segmentsDone = []; job.rendered = 0; job.error = null; delete job.encoder;
     for (const key of usedPoses(job.snapshot)) {
       const [c, p] = key.split('/');
       const hash = await hashPose(this.store.poseDir(c, p)).catch(() => null);
@@ -217,8 +228,11 @@ export class RenderQueue {
     const seg = segments(job.range, job.segmentFrames)[index];
     if (!seg) throw new StoreError(400, 'No such segment.');
     await this.killWriting(id);
+    // every segment of a job uses one encoder, so Finalize can join them with -c copy
+    if (!job.encoder) { job.encoder = job.kind === 'mp4' ? (await this.videoEncoder()).encoder : 'prores_ks'; await this.save(job); }
     const final = join(this.jobDir(job), segmentFile(job.kind, index)), part = `${final}.part`;
-    const child = spawn(tools.ffmpeg, encoderArgs(job.kind, job.snapshot.width, job.snapshot.height, part), { windowsHide: true });
+    const h264 = job.encoder === 'prores_ks' ? undefined : job.encoder;
+    const child = spawn(tools.ffmpeg, encoderArgs(job.kind, job.snapshot.width, job.snapshot.height, part, h264), { windowsHide: true });
     const writing: Writing = { jobId: id, index, child, part, frames: 0, stderr: '', done: Promise.resolve() };
     child.stderr.on('data', (c: Buffer) => { writing.stderr = (writing.stderr + c.toString('utf8')).slice(-8000); });
     child.stdin.on('error', () => undefined);   // a killed encoder: the frames POST reports it
@@ -229,7 +243,7 @@ export class RenderQueue {
     writing.done.catch(() => undefined);
     this.writing = writing;
     this.watch(writing);
-    return { segment: seg, frameBytes: job.snapshot.width * job.snapshot.height * 4 };
+    return { segment: seg, frameBytes: job.snapshot.width * job.snapshot.height * 4, encoder: { name: job.encoder, hardware: isHardwareEncoder(job.encoder) } };
   }
 
   /** Writes a batch of raw frames to the open encoder, honouring backpressure (never buffered whole). */
