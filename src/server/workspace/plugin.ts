@@ -17,7 +17,8 @@ export function workspacePlugin(appRoot: string): Plugin & { workspace: () => Wo
     config: () => ({ server: { watch: { ignored: [(file: string) => inside(resolve(file))] } } }),
     configureServer(vite) {
       const segmentFrames = Number(process.env.PUFF_RENDER_SEGMENT_FRAMES) || undefined;
-      server = createWorkspaceServer(root, { appRoot, segmentFrames });
+      const renderStallMs = Number(process.env.PUFF_RENDER_STALL_MS) || undefined;
+      server = createWorkspaceServer(root, { appRoot, segmentFrames, renderStallMs });
       vite.config.logger.info(`  Workspace: ${root}`);
       // the render page is its own lean entry (spec §11)
       vite.middlewares.use((req, _res, next) => { if (req.url === '/render' || req.url?.startsWith('/render?')) req.url = `/render.html${req.url.slice(7)}`; next(); });

@@ -3,13 +3,29 @@
 export interface UploadRequest { id: number; url: string; body: ArrayBuffer }
 export interface UploadReply { id: number; status: number; error?: string }
 
-self.onmessage = async (event: MessageEvent<UploadRequest>) => {
-  const { id, url, body } = event.data;
+/**
+ * POSTs one batch and reads the whole response. The body must be read even when the server says
+ * OK: an unread Response keeps its request, with the 33 MB batch, alive until a GC, and this
+ * worker's tiny JS heap never triggers one. The renderer then grew by ~16 MB a frame and the
+ * /render tab hung after ~970 frames (#75).
+ */
+export async function send(url: string, body: ArrayBuffer, fetcher: typeof fetch = fetch): Promise<Omit<UploadReply, 'id'>> {
   try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
-    const data = r.ok ? null : await r.json().catch(() => ({})) as { error?: string };
-    self.postMessage({ id, status: r.status, error: data?.error ?? (r.ok ? undefined : r.statusText) } satisfies UploadReply);
+    const r = await fetcher(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body });
+    const text = await r.text();
+    if (r.ok) return { status: r.status };
+    let error: string | undefined;
+    try { error = (JSON.parse(text) as { error?: string }).error; } catch { /* not JSON */ }
+    return { status: r.status, error: error ?? r.statusText };
   } catch (err) {
-    self.postMessage({ id, status: 0, error: err instanceof Error ? err.message : String(err) } satisfies UploadReply);
+    return { status: 0, error: err instanceof Error ? err.message : String(err) };
   }
-};
+}
+
+// a module, so tests can import send() without a worker scope
+if ('WorkerGlobalScope' in globalThis) {
+  self.onmessage = async (event: MessageEvent<UploadRequest>) => {
+    const { id, url, body } = event.data;
+    self.postMessage({ id, ...(await send(url, body)) } satisfies UploadReply);
+  };
+}

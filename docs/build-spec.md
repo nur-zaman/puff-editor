@@ -431,10 +431,12 @@ Tickets: [What is the render pipeline architecture?](https://github.com/nur-zama
 ### Phases
 1. **Prepare:** builds any missing lip sync, loudness, video proxies and peaks through the normal cache, with progress. Clicking Render never fails because a cache isn't ready.
 2. **Audio:** one ffmpeg chain per job, as described in §10.
-3. **Video:** rendered in **1-minute segments** of 1800 frames, each with its own ffmpeg process.
+3. **Video:** rendered in **10-second segments** of 300 frames, each with its own ffmpeg process. A render that stops (a closed or hung tab, a server restart) resumes from the last finished segment, so it loses at most 10 s of work.
    - First, the page simulates without drawing from frame 0 to the range's in-point or the resume point.
    - It then composites each frame (§7) and reads it back through PBOs.
    - Frames are sent in batched POSTs of about 4 frames to a Vite middleware, which writes them to ffmpeg stdin with drain backpressure. Nothing is buffered in full; 30 minutes of raw frames is about 450 GB.
+   - The upload worker reads every response body, also on success. An unread `Response` keeps its request and its 33 MB body alive until a garbage collection, and the worker's tiny heap never triggers one: the tab grew by about 16 MB a frame and hung after about 970 frames (#75).
+   - **Stalls:** a segment that receives no frames for 2 minutes fails its job with a message (the tab hung, crashed or was closed). A lost WebGL context fails the job too. Both keep the finished segments for Resume.
 4. **Finalize:** the concat demuxer joins the segments with `-c copy`, and the audio is muxed in (with `+faststart` for the MP4).
    - The output is `exports/<episode>-<yyyy-mm-dd-hhmm>.mp4` or `…-alpha.mov`. A new render never overwrites an old one.
    - The job folder is deleted when this succeeds.

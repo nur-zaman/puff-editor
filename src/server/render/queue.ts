@@ -17,7 +17,7 @@ import { audioFile, encoderArgs, estimateBytes, finalizeArgs, outputName, segmen
 /** A job that left the queue: finished (with its output) or discarded. */
 export interface RemovedJob { id: string; episodeId: string; removed: true; output?: string; warnings?: string[] }
 
-interface Writing { jobId: string; index: number; child: ChildProcessWithoutNullStreams; part: string; frames: number; done: Promise<void>; stderr: string }
+interface Writing { jobId: string; index: number; child: ChildProcessWithoutNullStreams; part: string; frames: number; done: Promise<void>; stderr: string; watchdog?: NodeJS.Timeout }
 
 /** sha256 over a Pose's rig.json and every file under built/ (names and bytes). */
 async function hashPose(dir: string): Promise<string | null> {
@@ -44,6 +44,8 @@ const usedPoses = (episode: Episode) => {
 
 /** Frames per POST at most (the page sends 4; each 1080p frame is 8 MB). */
 export const MAX_BATCH_FRAMES = 16;
+/** An open segment that gets no frames for this long fails its job: the /render tab hung, crashed or was closed. */
+export const STALL_MS = 120_000;
 
 export class RenderQueue {
   private jobs = new Map<string, RenderJob>();
@@ -51,7 +53,7 @@ export class RenderQueue {
   private loaded: Promise<void>;
 
   constructor(private store: WorkspaceStore, private media: MediaPipeline, private notify: (event: RenderJob | RemovedJob) => void,
-    private options: { segmentFrames?: number; now?: () => Date } = {}) {
+    private options: { segmentFrames?: number; now?: () => Date; stallMs?: number } = {}) {
     this.loaded = this.load();
   }
 
@@ -219,6 +221,7 @@ export class RenderQueue {
     });
     writing.done.catch(() => undefined);
     this.writing = writing;
+    this.watch(writing);
     return { segment: seg, frameBytes: job.snapshot.width * job.snapshot.height * 4 };
   }
 
@@ -238,6 +241,7 @@ export class RenderQueue {
       chunks.push(chunk);
     }
     if (bytes % frameBytes) throw new StoreError(400, 'A batch must hold whole frames.');
+    this.watch(w);
     const cancelled = () => new StoreError(409, 'The job was cancelled.');
     if (this.writing !== w) throw cancelled();
     // a Cancel kills ffmpeg while this waits for drain: that is a cancel, not an encoder failure
@@ -245,6 +249,7 @@ export class RenderQueue {
     catch (error) { throw this.writing !== w ? cancelled() : error; }
     if (this.writing !== w) throw cancelled();
     w.frames += bytes / frameBytes;
+    this.watch(w);
     job.rendered = job.segmentsDone.reduce((n, i) => n + (segments(job.range, job.segmentFrames)[i].end - segments(job.range, job.segmentFrames)[i].start), 0) + w.frames;
     this.notify(job);
     return { frames: w.frames };
@@ -257,6 +262,7 @@ export class RenderQueue {
     if (!w || w.jobId !== id || w.index !== index) throw new StoreError(409, 'That segment is not open.');
     const seg = segments(job.range, job.segmentFrames)[index];
     if (w.frames !== seg.end - seg.start) { await this.killWriting(id); throw new StoreError(400, `Segment ${index} got ${w.frames} of ${seg.end - seg.start} frames.`); }
+    clearTimeout(w.watchdog);
     w.child.stdin.end();
     await w.done;
     this.writing = null;
@@ -286,10 +292,23 @@ export class RenderQueue {
     return { output: `exports/${name}`, warnings: job.warnings };
   }
 
+  /** (Re)arms the open segment's stall timer: no frames for STALL_MS fails the job. */
+  private watch(w: Writing) {
+    clearTimeout(w.watchdog);
+    const ms = this.options.stallMs ?? STALL_MS;
+    w.watchdog = setTimeout(() => {
+      if (this.writing !== w) return;
+      const s = Math.round(ms / 1000);
+      void this.fail(w.jobId, `The render page sent no frames for ${s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`}: it hung, crashed or was closed. Finished segments are kept; Resume continues from the last one.`).catch(() => undefined);
+    }, ms);
+    w.watchdog.unref?.();
+  }
+
   private async killWriting(jobId: string) {
     const w = this.writing;
     if (!w || w.jobId !== jobId) return;
     this.writing = null;
+    clearTimeout(w.watchdog);
     w.child.stdin.destroy();
     w.child.kill();
     await w.done.catch(() => undefined);

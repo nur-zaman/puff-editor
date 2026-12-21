@@ -23,6 +23,8 @@ const BATCH = 4;
 const e = encodeURIComponent;
 
 class Cancelled extends Error {}
+const CONTEXT_LOST = 'The GPU context was lost (a graphics driver reset, or the GPU ran out of memory). Resume the job to continue from the last finished segment.';
+const isContextLoss = (err: unknown) => err instanceof Error && /context was lost|context lost/i.test(err.message);
 /** A 409 saying the job isn't running any more (cancelled, or already resumed or discarded): this run stops quietly. */
 const stopped = (status: number, error: unknown) => status === 409 && /^The job (was cancelled|is \w+)\.$/.test(String(error));
 
@@ -209,6 +211,9 @@ async function runJob(job: RenderJob) {
   setPhase('Loading the Avatars…');
   const episode: Episode = job.snapshot;
   const canvas = document.createElement('canvas');
+  // a lost context draws nothing and its readbacks fail: the job fails with a clear message
+  let contextLost = false;
+  canvas.addEventListener('webglcontextlost', () => { contextLost = true; });
   const comp = createCompositor(canvas, { width: episode.width, height: episode.height });
   const pool = createMediaPool(job.episodeId);
   const mode = job.kind === 'alpha' ? 'alpha' : 'mp4';
@@ -255,6 +260,7 @@ async function runJob(job: RenderJob) {
         }
       };
       for (let f = seg.start; f < seg.end; f++) {
+        if (contextLost) throw new Error(CONTEXT_LOST);
         // decoders of clips that ended are closed now and then
         if ((f - seg.start) % 30 === 0) pool.retain(clipsFrom(episode, f));
         let t = performance.now();
@@ -269,6 +275,7 @@ async function runJob(job: RenderJob) {
         const read = comp.readback(mode);
         // a job that stops leaves these unread; the compositor's destroy rejects them
         read.catch(() => undefined);
+        if (contextLost) throw new Error(CONTEXT_LOST);
         readbacks.push(read);
         cost.issue += performance.now() - t;
         await collect(1);
@@ -327,8 +334,8 @@ async function main() {
     }
     try { await runJob(job); }
     catch (err) {
-      if (err instanceof Cancelled) { setPhase('Cancelled. The job can be resumed from the queue.'); continue; }
-      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof Cancelled) { setPhase(/cancelled/.test(err.message) ? 'Cancelled. The job can be resumed from the queue.' : `Stopped: ${err.message}`); continue; }
+      const message = isContextLoss(err) ? CONTEXT_LOST : err instanceof Error ? err.message : String(err);
       setPhase(`Failed: ${message}`);
       await post(`/api/render/jobs/${job.id}/fail`, { error: message }).catch(() => undefined);
     }
