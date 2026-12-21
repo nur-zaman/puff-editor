@@ -11,7 +11,7 @@ Settled with the owner before the wayfinder map was charted. Vocabulary: see `CO
 ## Inputs
 - 1..N Avatars per Episode (varies per episode).
 - One separate audio file per speaker. Mixed-file input with automatic speaker separation is later and out of scope.
-- **Lip sync is phoneme-based** (Rhubarb Lip Sync, phonetic mode). Speech is English and mixed-language, so the language-independent mode is used. If it's wrong, regenerate; Mute-mouth ranges cover coughs and laughs. No hand-editing of mouth keys.
+- **Lip sync is phoneme-based** (Rhubarb Lip Sync, phonetic mode). Speech is English and mixed-language, so the language-independent mode is used. Mute-mouth ranges cover coughs and laughs. (Later superseded: there's no Regenerate button, and the bleed gate is tuned instead. See `build-spec.md` §4.) No hand-editing of mouth keys.
 - Characters have several Poses; Pose switches go on the timeline with a cut or crossfade.
 - The friend's avatar (Nurani) gets rigged later and doesn't block the editor.
 
