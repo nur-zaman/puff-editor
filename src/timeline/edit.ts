@@ -1,6 +1,6 @@
 // Timeline edits (spec §8): each returns a new Episode; the page commits one per gesture.
 import { resolvePoses } from '../avatar/poses';
-import { fitExpression, normalizeMuteMouth, updateAvatar } from '../episode/edits';
+import { episodeLength, fitExpression, normalizeMuteMouth, updateAvatar } from '../episode/edits';
 import { episodeIds, newId } from '../episode/ids';
 import { DEFAULT_CROSSFADE_FRAMES, DEFAULT_EXPRESSION_FADE, FPS, type Avatar, type Box, type Clip, type Episode, type OverlayClip } from '../episode/types';
 
@@ -207,13 +207,26 @@ export function defaultBox(ep: Episode, media: string): Box {
   return { x: Math.round((ep.width - w) / 2), y: Math.round((ep.height - h) / 2), w, h };
 }
 
-/** A clip of `media` from `start`: video for its length, a still for 5 s. Overlays get a default box. */
+/**
+ * A clip of `media` from `start`: video for its length, a still for 5 s. A still on the Background
+ * fills to the next Background clip or the Episode end instead. Background clips loop; Overlays
+ * get a default box.
+ */
 export function addClip(ep: Episode, where: { kind: 'overlay'; lane: number } | { kind: 'background' }, media: string, start: number): Added {
   const entry = ep.media[media];
   if (!entry || entry.kind === 'audio') return { episode: ep, ref: null, error: 'Overlays and Backgrounds take images or video.' };
   const id = fresh(ep);
   start = Math.max(0, Math.round(start));
-  const clip: Clip = { id, media, start, end: start + (entry.kind === 'video' && entry.durationFrames > 0 ? entry.durationFrames : DEFAULT_STILL_FRAMES), sourceIn: 0, loop: false };
+  const video = entry.kind === 'video' && entry.durationFrames > 0;
+  let end = start + (video ? entry.durationFrames : DEFAULT_STILL_FRAMES);
+  if (where.kind === 'background' && !video) {
+    // a Background still fills to the next Background clip, else to the Episode end
+    const until = Math.min(...ep.background.filter(c => c.start > start).map(c => c.start), Infinity);
+    const fill = Number.isFinite(until) ? until : episodeLength(ep);
+    if (fill > start) end = fill;
+  }
+  // Background clips loop; Overlay clips hold their last frame (spec §2)
+  const clip: Clip = { id, media, start, end, sourceIn: 0, loop: where.kind === 'background' };
   if (where.kind === 'background') return { episode: { ...ep, background: [...ep.background, clip].sort((p, q) => p.start - q.start) }, ref: { kind: 'background', id } };
   const overlay: OverlayClip = { ...clip, placement: 'above', box: defaultBox(ep, media) };
   const overlays = ep.overlays.length > where.lane ? ep.overlays.map((l, i) => i === where.lane ? [...l, overlay] : l) : [...ep.overlays, [overlay]];

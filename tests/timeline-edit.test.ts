@@ -41,8 +41,23 @@ describe('adding items', () => {
     expect(still.episode.overlays[0]).toEqual([expect.objectContaining({ media: 'img', start: 50, end: 200, placement: 'above', sourceIn: 0, loop: false })]);
     const second = addClip(still.episode, { kind: 'overlay', lane: 1 }, 'vid', 0);
     expect(second.episode.overlays[1][0]).toMatchObject({ start: 0, end: 90 });
-    expect(addClip(e, { kind: 'background' }, 'vid', 10).episode.background[0]).toMatchObject({ start: 10, end: 100 });
+    expect(addClip(e, { kind: 'background' }, 'vid', 10).episode.background[0]).toMatchObject({ start: 10, end: 100, loop: true });
     expect(addClip(e, { kind: 'background' }, 'm', 10).error).toBeTruthy();
+  });
+
+  it('a Background clip loops; a Background still fills to the next clip or the Episode end (#71)', () => {
+    const e = episode();
+    // the Episode is 900 frames (the Speaker track)
+    const first = addClip(e, { kind: 'background' }, 'img', 0);
+    expect(first.episode.background[0]).toMatchObject({ start: 0, end: 900, loop: true });
+    // dropped before an existing clip: up to it
+    const later = addClip(first.episode, { kind: 'background' }, 'vid', 600).episode;
+    const between = addClip({ ...later, background: later.background.filter(c => c.media === 'vid') }, { kind: 'background' }, 'img', 100);
+    expect(between.episode.background[0]).toMatchObject({ media: 'img', start: 100, end: 600, loop: true });
+    // past the Episode end: the 5 s default
+    expect(addClip(e, { kind: 'background' }, 'img', 950).episode.background[0]).toMatchObject({ start: 950, end: 1100 });
+    // Overlays still hold their last frame
+    expect(addClip(e, { kind: 'overlay', lane: 0 }, 'img', 0).episode.overlays[0][0].loop).toBe(false);
   });
 
   it('gives a palette Overlay a default box, so the Episode stays valid (#61)', () => {
