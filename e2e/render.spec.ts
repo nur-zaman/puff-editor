@@ -252,7 +252,7 @@ test('a refused render opens no /render tab, and its message stays one line in t
   await openEditor(page);
   const message = "Rhubarb was not found at C:/app/vendor/rhubarb/rhubarb.exe, so lip sync can't be made. To install it, run `npm run setup`, or start.bat (or use Install Rhubarb in the editor).";
   await page.route(`**/api/episodes/${ID}/render`, route => route.fulfill({ status: 424, json: { error: message } }));
-  const header = page.locator('.render-menu');
+  const header = page.locator('.episode-bar');
   const height = (await header.boundingBox())!.height;
   const tabs = context.pages().length;
   await queue(page, 'MP4 (whole Episode)');
