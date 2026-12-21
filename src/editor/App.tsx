@@ -6,8 +6,8 @@ import type { Rig } from '../rig/types';
 import { parseRig, validateRig } from '../rig/validate';
 import { Preview } from './Preview';
 import { RigHistory, downloadRig } from './history';
-import { openProjectFolder, openLocalProject, copySample, localProjects, projectAction, sampleImagesAvailable, repositoryContext, runProjectJob, ProjectJobError, type ProjectJob, type LocalProject, type LocalProjectEntry } from './project';
-import { folderOpenError } from './folder-errors';
+import { openLocalProject, copySample, localProjects, projectAction, sampleImagesAvailable, repositoryContext, runProjectJob, ProjectJobError, openWorkspacePose, type ProjectJob, type LocalProject, type LocalProjectEntry } from './project';
+import { usePoseLock } from './pose-lock';
 import { layerSignature } from './stale';
 import { RigFields } from './RigFields';
 import { GROUPS } from './parts';
@@ -15,20 +15,19 @@ import { PartList } from './PartList';
 import { GUIDE_KEY, I18nProvider, readPreference, savePreference, useI18n, type PartGroup } from './i18n';
 import { FirstGuide, GuideSteps, Help } from './Guide';
 import { Icon } from './Icon';
-import { RecentProjects } from './RecentProjects';
 import { AskAgent } from './AskAgent';
 import { VariantsPanel } from './VariantsPanel';
 import { JobFeedback } from './JobFeedback';
 import { CopyButton } from './CopyButton';
-import { readRecent, addRecent, saveRecent, REOPEN_KEY, pickDirectory, hasDirectoryPicker, directoryFiles,
-  keepDirectory, restoreDirectory, forgetDirectory, clearDirectories, type RecentProject, type ProjectDirectory } from './recent-projects';
 import './style.css';
 
 type EditorError = { kind: 'invalidRig' | 'invalidFolder' | 'missingFolderFiles' | 'unreadableFolder' | 'unreadableProject' | 'invalidValue' | 'saveError' | 'revealError' | 'copyError' | 'continueError'; paths: string[] };
 function errorPaths(value: string) { return [...new Set(value.match(/rig(?:\.[\w]+|\[\d+\])+/g) ?? [])]; }
 
-export function App() { return <I18nProvider><Workspace /></I18nProvider>; }
-function Workspace() {
+/** A Workspace Pose to open (`/rig/:characterId/:poseId`); without one the editor shows its sample. */
+export interface PoseRef { characterId: string; poseId: string }
+export function App({ pose }: { pose?: PoseRef }) { return <I18nProvider><Workspace pose={pose} /></I18nProvider>; }
+function Workspace({ pose }: { pose?: PoseRef }) {
   const { t, parts, language, locale, setLanguage, title } = useI18n();
   const openMenu = useRef<HTMLDetailsElement>(null);
   const [guide, setGuide] = useState(() => readPreference(GUIDE_KEY) !== '1');
@@ -37,7 +36,6 @@ function Workspace() {
   const [rig, setRig] = useState(history.present);
   const [builtSignature, setBuiltSignature] = useState(() => layerSignature(history.present));
   const fileInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
   const projectOpened = useRef(false);
   const objectUrls = useRef<string[]>([]);
   const [sourceUrl, setSourceUrl] = useState('');
@@ -55,48 +53,16 @@ function Workspace() {
   const jobRef = useRef<ProjectJob | 'transfer' | null>(null);
   const [rebuildError, setRebuildError] = useState<ProjectJobError | null>(null);
   useEffect(() => { void repositoryContext().then(context => { setRootPath(context?.rootPath); }); }, []);
-  const [recent, setRecent] = useState(readRecent);
-  const [reopen, setReopen] = useState(() => readPreference(REOPEN_KEY) !== '0');
-  const remember = (entry: RecentProject) => {
-    setRecent(current => {
-      const next = addRecent(current, entry); saveRecent(next);
-      for (const item of current) if (!next.some(value => value.id === item.id)) void forgetDirectory(item.id);
-      return next;
-    });
-  };
-  const removeRecent = (id: string) => {
-    setRecent(current => { const next = current.filter(item => item.id !== id); saveRecent(next); return next; });
-    void forgetDirectory(id);
-  };
+  // the project list (projects/ and the sample); Workspace Poses open only from their route
+  useEffect(() => { if (!pose) void localProjects().then(setProjects); }, [pose]);
+  const lock = usePoseLock(pose);
   useEffect(() => {
+    if (!pose) return;
     let active = true;
-    void localProjects().then(async list => {
-      if (!active) return;
-      setProjects(list);
-      const entries = readRecent();
-      const missing = list ? entries.filter(entry => entry.kind === 'server' && !list.some(project => project.name === entry.serverName)) : [];
-      const available = entries.filter(entry => !missing.includes(entry));
-      if (missing.length) { setRecent(available); saveRecent(available); setNotice({ key: 'missingRecent', path: missing.map(entry => entry.name).join(', ') }); }
-      if (readPreference(REOPEN_KEY) === '0' || !available.length || projectOpened.current) return;
-      const latest = available[0];
-      if (latest.kind === 'server') {
-        const project = list?.find(item => item.name === latest.serverName);
-        if (project && !project.error) { projectOpened.current = true; await openLocal(project, true); }
-      } else if (latest.hasHandle) {
-        const handle = await restoreDirectory(latest.id);
-        if (!active || !handle) return;
-        try {
-          if (await handle.queryPermission({ mode: 'read' }) === 'granted' && active && !projectOpened.current) {
-            projectOpened.current = true; await openFolder(await directoryFiles(handle), handle);
-          }
-        } catch (error) {
-          if (error instanceof DOMException && error.name === 'NotFoundError') { removeRecent(latest.id); setNotice({ key: 'missingRecent', path: latest.name }); }
-          // Permission prompts are reserved for a click on the recent entry.
-        }
-      }
-    });
+    projectOpened.current = true;
+    void openWorkspacePose(pose).then(entry => { if (active) void openLocal(entry); }, () => { if (active) { setChecking(false); setError({ kind: 'unreadableProject', paths: [`${pose.characterId}/${pose.poseId}`] }); } });
     return () => { active = false; };
-  }, []);
+  }, [pose?.characterId, pose?.poseId]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(null), 4000); return () => clearTimeout(timer); }, [notice]);
   const [checking, setChecking] = useState(true);
   useEffect(() => {
@@ -104,7 +70,7 @@ function Workspace() {
     sampleImagesAvailable().then(available => {
       if (cancelled) return;
       if (available && !projectOpened.current) setSourceUrl('/miko-qipao/source.png');
-      setChecking(false);
+      if (!projectOpened.current) setChecking(false);
     });
     return () => { cancelled = true; objectUrls.current.forEach(url => URL.revokeObjectURL(url)); };
   }, []);
@@ -128,44 +94,9 @@ function Workspace() {
       setLocalProject(null);
     } catch (error) { setError({ kind: 'invalidRig', paths: errorPaths(String(error)) }); }
   };
-  const openFolder = async (files: File[], handle?: ProjectDirectory) => {
-    if (jobRef.current) return false;
-    try {
-      const project = await openProjectFolder(files);
-      projectOpened.current = true;
-      if (project.rig) {
-        history.load(project.rig); setRig(history.present); setDragStale(null);
-        setBuiltSignature(layerSignature(project.rig));
-      }
-      setSelected(null);
-      objectUrls.current.forEach(url => URL.revokeObjectURL(url));
-      objectUrls.current = project.urls;
-      setSourceUrl(project.sourceUrl);
-      setAssets(project.assets);
-      setLocalProject(null);
-      setPickedName(files[0]?.webkitRelativePath.split('/')[0] || t.openProject);
-      setChecking(false);
-      setError(null);
-      setRebuildError(null);
-      const name = handle?.name || files[0]?.webkitRelativePath.split('/')[0] || t.openProject;
-      let id = `folder:${name}`;
-      if (handle) {
-        id = `folder:${crypto.randomUUID()}`;
-        for (const entry of recent.filter(item => item.kind === 'folder' && item.hasHandle)) {
-          const previous = await restoreDirectory(entry.id);
-          try { if (previous && await handle.isSameEntry(previous)) { id = entry.id; break; } } catch { /* An old handle may no longer exist. */ }
-        }
-      }
-      const hasHandle = handle ? await keepDirectory(id, handle) : false;
-      if (!hasHandle) id = `folder:${name}`;
-      remember({ id, name, kind: 'folder', relativePath: name, lastOpened: new Date().toISOString(), hasHandle });
-      if (openMenu.current) openMenu.current.open = false;
-      return true;
-    } catch (error) { setError(folderOpenError(error)); return false; }
-  };
-  const openLocal = async (entry: LocalProjectEntry, automatic = false) => {
+  const openLocal = async (entry: LocalProjectEntry) => {
     if (jobRef.current) return;
-    if (entry.error) { setError({ kind: 'unreadableProject', paths: [entry.error.code, entry.error.path] }); return; }
+    if (entry.error) { setChecking(false); setError({ kind: 'unreadableProject', paths: [entry.error.code, entry.error.path] }); return; }
     setOpening(true);
     try {
       const project = await openLocalProject(entry);
@@ -174,21 +105,16 @@ function Workspace() {
       setSelected(null); setLocalProject(entry); setPickedName('');
       objectUrls.current.forEach(url => URL.revokeObjectURL(url)); objectUrls.current = [];
       setSourceUrl(project.sourceUrl); setAssets(project.assets); setChecking(false); setError(null);
-      setRebuildError(null);
-      if (!automatic) setNotice(null);
-      remember({ id: `server:${entry.name}`, kind: 'server', name: entry.name, serverName: entry.name,
-        relativePath: entry.relativePath, lastOpened: new Date().toISOString() });
+      setRebuildError(null); setNotice(null);
       if (openMenu.current) openMenu.current.open = false;
-    } catch {
-      if (automatic) { removeRecent(`server:${entry.name}`); setNotice({ key: 'missingRecent', path: entry.name }); }
-      else setError({ kind: 'invalidFolder', paths: [] });
-    }
+    } catch { setChecking(false); setError({ kind: 'invalidFolder', paths: [] }); }
     finally { setOpening(false); }
   };
   const saveRef = useRef<() => void>(() => undefined);
   const save = async () => {
     if (jobRef.current) return;
-    if (!localProject || localProject.readOnly) { downloadRig(history.present); return; }
+    if (pose && lock.state === 'pending') return;      // nothing is written before the lock is held
+    if (!localProject || localProject.readOnly || lock.readOnly) { downloadRig(history.present); return; }
     if (saving) return;
     setSaving(true);
     try { const result = await projectAction(localProject, 'rig', history.present); setNotice({ key: 'savedTo', path: result.path }); setError(null); }
@@ -223,43 +149,19 @@ function Workspace() {
   const changed = Object.keys(currentLayers).filter(key => JSON.stringify(currentLayers[key]) !== JSON.stringify(builtLayers[key]));
   const errorNotice = error && <p role="alert" className="error">{t[error.kind]} {error.paths.join(', ')}</p>;
   const dismissGuide = () => { setGuide(false); savePreference(GUIDE_KEY, '1'); };
-  const chooseFile = async (folder: boolean) => {
+  const chooseFile = () => {
     if (jobRef.current) return;
     if (openMenu.current) openMenu.current.open = false;
-    if (folder && hasDirectoryPicker()) {
-      try { const handle = await pickDirectory(); await openFolder(await directoryFiles(handle), handle); }
-      catch (error) { if (!(error instanceof DOMException && error.name === 'AbortError')) setError(folderOpenError(error)); }
-    } else (folder ? folderInput : fileInput).current!.click();
+    fileInput.current!.click();
   };
-  const openRecent = async (entry: RecentProject) => {
-    if (entry.kind === 'server') {
-      const list = await localProjects(); setProjects(list);
-      if (list) {
-        const project = list.find(item => item.name === entry.serverName);
-        if (!project) { removeRecent(entry.id); setNotice({ key: 'missingRecent', path: entry.name }); return; }
-        await openLocal(project); return;
-      }
-    } else if (entry.hasHandle) {
-      const handle = await restoreDirectory(entry.id);
-      if (handle) {
-        try {
-          const permission = await handle.queryPermission({ mode: 'read' });
-          if (permission !== 'granted' && await handle.requestPermission({ mode: 'read' }) !== 'granted') return;
-          await openFolder(await directoryFiles(handle), handle); return;
-        } catch (error) {
-          if (error instanceof DOMException && error.name === 'NotFoundError') { removeRecent(entry.id); setNotice({ key: 'missingRecent', path: entry.name }); return; }
-          setError(folderOpenError(error)); return;
-        }
-      }
-    }
-    await chooseFile(true);
+  /** The project again from the server: a Workspace Pose from its route, else from the project list. */
+  const fetchProject = async (entry: LocalProject) => {
+    if (pose) return { fresh: await openWorkspacePose(pose) as LocalProjectEntry, list: projects };
+    const list = await localProjects();
+    return { fresh: list?.find(item => item.name === entry.name), list };
   };
-  const recentControl = <RecentProjects recent={recent} projects={projects} reopen={reopen}
-    onOpen={entry => { void openRecent(entry); }} onRemove={removeRecent}
-    onClear={() => { setRecent([]); saveRecent([]); void clearDirectories(); }}
-    onReopen={value => { setReopen(value); savePreference(REOPEN_KEY, value ? '1' : '0'); }} />;
   const reloadInPlace = async (entry: LocalProject) => {
-    const list = await localProjects(), fresh = list?.find(item => item.name === entry.name);
+    const { fresh, list } = await fetchProject(entry);
     if (!fresh || fresh.error) throw new ProjectJobError('toolFailed', t.reloadFailed);
     const loaded = await openLocalProject(fresh);
     // Keep the canvas mounted, its view, selection and the existing undo/redo stack.
@@ -278,7 +180,7 @@ function Workspace() {
       const reload = async (attempt = 0) => {
         if (!active || generation !== revision || jobRef.current) return;
         try {
-          const list = await localProjects(), fresh = list?.find(item => item.name === entry.name);
+          const { fresh, list } = await fetchProject(entry);
           if (!fresh || fresh.error) throw new Error('Project unavailable');
           const loaded = await openLocalProject(fresh);
           if (!active || generation !== revision || jobRef.current) return;
@@ -296,8 +198,28 @@ function Workspace() {
     import.meta.hot.on('studio:variants-changed', changed);
     return () => { active = false; clearTimeout(timer); import.meta.hot?.off('studio:variants-changed', changed); };
   }, [localProject?.name]);
+  // a Workspace Pose changed on disk (the agent's drawn variants, a rebuild elsewhere): the
+  // server's pose-changed event reloads its images in place, keeping edits, view and undo
+  useEffect(() => {
+    if (!pose || !localProject) return;
+    const entry = localProject, source = new EventSource('/api/events');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    source.addEventListener('pose-changed', event => {
+      const data = JSON.parse((event as MessageEvent).data) as { characterId: string; poseId: string };
+      if (data.characterId !== pose.characterId || data.poseId !== pose.poseId || jobRef.current) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchProject(entry).then(async ({ fresh }) => {
+          if (!fresh || fresh.error || jobRef.current) return;
+          const loaded = await openLocalProject(fresh);
+          setAssets(loaded.assets); setLocalProject(fresh); setNotice({ key: 'variantsReloaded' });
+        }).catch(() => setNotice({ key: 'reloadFailed' }));
+      }, 300);
+    });
+    return () => { clearTimeout(timer); source.close(); };
+  }, [pose?.characterId, pose?.poseId, localProject?.name]);
   const runJob = async (action: ProjectJob, files?: File[]) => {
-    if (!localProject || localProject.readOnly || jobRef.current || saving) throw new ProjectJobError('toolFailed');
+    if (!localProject || localProject.readOnly || lock.readOnly || jobRef.current || saving) throw new ProjectJobError('toolFailed');
     jobRef.current = action; setJob(action);
     try {
       const result = await runProjectJob(localProject, action, history.present, files);
@@ -325,7 +247,6 @@ function Workspace() {
       projectOpened.current = true; setSourceUrl(loaded.sourceUrl); setAssets(loaded.assets);
       setLocalProject(entry); setPickedName(''); setChecking(false); setRebuildError(null);
       setProjects(await localProjects());
-      remember({ id: `server:${entry.name}`, kind: 'server', name: entry.name, serverName: entry.name, relativePath: entry.relativePath, lastOpened: new Date().toISOString() });
     } catch { setError({ kind: 'continueError', paths: [] }); }
     finally { jobRef.current = null; setOpening(false); }
   };
@@ -335,12 +256,10 @@ function Workspace() {
       <nav aria-label={t.tools}>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden aria-label={t.rigFile}
           onChange={event => { void openFile(event.target.files?.[0]); event.target.value = ''; }} />
-        <input ref={folderInput} type="file" multiple hidden aria-label={t.folderFiles} {...{ webkitdirectory: '' }}
-          onChange={event => { void openFolder(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-        <details ref={openMenu} className="open-menu" inert={job !== null || opening} onToggle={event => {
+        {pose ? <a className="pose-back" href={`/library/${encodeURIComponent(pose.characterId)}`}>← {pose.characterId}</a> : <details ref={openMenu} className="open-menu" inert={job !== null || opening} onToggle={event => {
           if (event.currentTarget.open) void localProjects().then(setProjects);
         }}><summary>{t.openProject}<Icon name="chevron" /></summary>
-          <div className="project-menu">{recentControl}<p className="project-help">{t.projectHelp}</p>
+          <div className="project-menu"><p className="project-help">{t.projectHelp}</p>
             {projects && <div className="project-list" aria-label={t.localProjects}>
               {projects.length === 0 && <p>{t.noProjects}</p>}
               {projects.map(project => <button key={project.name} className={project.error ? 'unreadable-project' : undefined} disabled={opening || !!project.error} data-testid={`project-${project.name}`} onClick={() => { void openLocal(project); }}>
@@ -349,9 +268,9 @@ function Workspace() {
                   {project.hasSprites && <span className="badge">{t.drawnVariants}</span>}{project.readOnly && <span className="badge">{t.readOnly}</span>}</>}</small>
               </button>)}
             </div>}
-            <button onClick={() => { void chooseFile(true); }}>{t.openFolder}</button><button onClick={() => { void chooseFile(false); }}>{t.openRig}</button>
+            <button onClick={chooseFile}>{t.openRig}</button>
           </div>
-        </details>
+        </details>}
         <button className="icon-button" aria-label={t.save} disabled={saving || job !== null || opening} title={`${t.save} · ⌘S`} onClick={() => { void save(); }}><Icon name="save" /></button>
         <span className="toolbar-divider" />
         <button className="icon-button" aria-label={t.undo} title={`${t.undo} · ⌘Z`} disabled={!history.canUndo || job !== null || opening} onClick={() => setRig(history.undo())}><Icon name="undo" /></button>
@@ -365,6 +284,10 @@ function Workspace() {
         </div>
       </nav>
     </header>
+    {pose && lock.state === 'readonly' && <div className="stale" role="alert" data-testid="pose-lock">
+      <p>This tab is read-only: the Pose is open in another tab, or its lock could not be taken.</p>
+      <button className="primary" onClick={() => { void lock.takeOver(); }}>Open in this tab; take over</button>
+    </div>}
     {(localProject || pickedName) && <div className="project-location" data-testid="project-location">
       <strong>{localProject?.readOnly ? t.sampleProject : localProject?.name || pickedName}</strong>
       {localProject && <><CopyButton value={localProject.absolutePath} label={t.copyPath} icon />
@@ -378,7 +301,7 @@ function Workspace() {
       {rebuildError && <JobFeedback error={rebuildError} rig={rig} />}
       {error?.kind === 'continueError' && errorNotice}
     </div>}
-    {!sourceUrl && <section className="panel empty-project"><h2>{checking ? t.checking : t.emptyTitle}</h2><p>{t.projectHelp}</p><p>{t.emptyHelp}</p>{recentControl}<AskAgent newProject rootPath={rootPath} />{errorNotice}</section>}
+    {!sourceUrl && <section className="panel empty-project"><h2>{checking ? t.checking : t.emptyTitle}</h2><p>{t.projectHelp}</p><p>{t.emptyHelp}</p><AskAgent newProject rootPath={rootPath} />{errorNotice}</section>}
     {sourceUrl && <div className="workspace">
       <div className="parts-container" inert={job !== null || opening}><PartList rig={rig} visible={visible} selected={selected} onSelect={selectPart} onFocus={group => { selectPart(group); setFocusRequest(current => ({ group, id: (current?.id ?? 0) + 1 })); }} onVisible={setVisible} /></div>
       <section className="panel editor-panel" inert={job !== null || opening}>
@@ -393,7 +316,7 @@ function Workspace() {
       <div className="right-column">
         <Preview rig={rig} assets={assets} hasMouthSprites={mouthSprites} onDrawMouth={() => setMouthRequest(value => value + 1)} />
         <VariantsPanel project={localProject} projectPath={localProject?.relativePath ?? (pickedName ? `<${pickedName}>` : 'samples/miko-qipao')} assets={assets} rootPath={rootPath} busy={job !== null || saving} stale={changed.length > 0} onRun={runJob} mouthRequest={mouthRequest} onMouthPresence={setMouthSprites} />
-        {!localProject && !pickedName && <details className="panel new-illustration"><summary>{t.newIllustration}</summary><AskAgent newProject rootPath={rootPath} /></details>}
+        {!localProject && !pickedName && !pose && <details className="panel new-illustration"><summary>{t.newIllustration}</summary><AskAgent newProject rootPath={rootPath} /></details>}
         <aside className="panel inspector" inert={job !== null || opening}>
           <div className="selection-heading"><h2>{selectedPart?.[0] ?? t.selection}</h2></div>
           {errorNotice}

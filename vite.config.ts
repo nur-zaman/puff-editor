@@ -4,9 +4,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { localProjectsPlugin } from './src/server/local-projects';
 import { workspacePlugin } from './src/server/workspace/plugin';
+const appRoot = fileURLToPath(new URL('.', import.meta.url));
+const workspace = workspacePlugin(appRoot);
+// the rig editor opens Workspace Poses through the same server, with the Workspace's Pose locks
+const poseAccess = () => { const ws = workspace.workspace(); return ws ? { workspace: ws.root, holds: (resource: string, token: string | undefined) => ws.locks.holds(resource, token) } : null; };
 export default defineConfig({
   server: { host: '127.0.0.1' },
-  plugins: [react(), localProjectsPlugin(fileURLToPath(new URL('.', import.meta.url))), workspacePlugin(fileURLToPath(new URL('.', import.meta.url))), {
+  plugins: [react(), localProjectsPlugin(appRoot, poseAccess), workspace, {
     name: 'sample-rig',
     resolveId(id) {
       if (id === 'virtual:sample-rig') return '\0sample-rig';

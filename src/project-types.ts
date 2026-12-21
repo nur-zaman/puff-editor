@@ -14,6 +14,8 @@ export interface LocalProject extends ProjectIdentity {
   hasSprites: boolean;
   hasVariants: boolean;
   rigFile?: 'rig.json' | 'rig.draft.json';
+  /** Where the project's files and actions are served, ending in '/' (Workspace Poses). */
+  baseUrl?: string;
 }
 
 export interface UnreadableProject extends ProjectIdentity { error: ProjectFileError }

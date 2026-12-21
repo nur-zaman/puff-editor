@@ -6,6 +6,7 @@ import { createEpisode } from '../../episode/create';
 import { episodeLength } from '../../episode/edits';
 import type { Episode } from '../../episode/types';
 import { readEpisodeFolder, saveEpisodeFolder, EPISODE_FILE } from '../episode-files';
+import { draftRig, pngSize, type DraftTemplate } from '../../rig/draft';
 
 /** Ids are fixed slugs and are the folder names. */
 export const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -14,7 +15,12 @@ export const assertSlug = (id: string, what: string) => { if (!SLUG.test(id)) th
 
 export interface PoseEntry { id: string; name: string; align: { anchor: [number, number]; scale: number } }
 export interface CharacterFile { name: string; poses: PoseEntry[] }
-export interface CharacterSummary extends CharacterFile { id: string; thumbnail: string | null; poseStatus: Record<string, { rigged: boolean; hasSource: boolean }> }
+/**
+ * A Pose's files: `rigged` has rig.json, `draft` has rig.draft.json, `built` has built layers
+ * (the rig editor and the Episode can load it), `sprites` lists its drawn sprite names.
+ */
+export interface PoseStatus { rigged: boolean; draft: boolean; hasSource: boolean; built: boolean; sprites: string[] }
+export interface CharacterSummary extends CharacterFile { id: string; thumbnail: string | null; poseStatus: Record<string, PoseStatus> }
 export interface EpisodeSummary { id: string; name: string; width: number; height: number; short: boolean; lengthFrames: number; updatedAt: string; parentId: string | null; readOnly: boolean }
 
 const exists = async (path: string) => { try { await stat(path); return true; } catch { return false; } };
@@ -26,7 +32,39 @@ function timestamp(date: Date) {
 }
 
 export class WorkspaceStore {
-  constructor(public readonly root: string, private renderingEpisodes: () => Set<string> = () => new Set()) {}
+  constructor(public readonly root: string, private renderingEpisodes: () => Set<string> = () => new Set(),
+    /** The draft rig's mesh and view defaults (the bundled sample's rig.json). */
+    private draftTemplate: () => Promise<DraftTemplate> = async () => JSON.parse(await readFile(join(process.cwd(), 'samples/miko-qipao/rig.json'), 'utf8'))) {}
+
+  /** A Pose's files on disk. */
+  async poseStatus(characterId: string, poseId: string): Promise<PoseStatus> {
+    const dir = this.poseDir(characterId, poseId);
+    let sprites: string[] = [];
+    try { sprites = Object.keys(JSON.parse(await readFile(join(dir, 'built/sprites/sprites.json'), 'utf8')).layers ?? {}).sort(); } catch { /* no sprites */ }
+    return { rigged: await exists(join(dir, 'rig.json')), draft: await exists(join(dir, 'rig.draft.json')), hasSource: await exists(join(dir, 'source.png')),
+      built: await exists(join(dir, 'built/layers.json')), sprites };
+  }
+
+  /**
+   * New Pose (spec §1): the folder with `source.png` and a draft rig for the agent pipeline, then
+   * its entry in character.json, aligned by its bottom centre.
+   */
+  createPose(characterId: string, poseId: string, name: string, png: Uint8Array) {
+    const size = pngSize(png);
+    if (!size) return Promise.reject(new StoreError(400, 'The Pose image must be a PNG.'));
+    return this.serial(characterId, async () => {
+      const character = await this.readCharacter(characterId);
+      const dir = this.poseDir(characterId, poseId);
+      if (character.poses.some(p => p.id === poseId) || await exists(dir)) throw new StoreError(409, `Pose ${poseId} already exists.`);
+      const rig = draftRig(size.width, size.height, await this.draftTemplate());
+      await mkdir(join(dir, 'work'), { recursive: true });
+      try {
+        await writeFile(join(dir, 'source.png'), png);
+        await writeFile(join(dir, 'rig.draft.json'), JSON.stringify(rig, null, 2) + '\n');
+        await this.addPoseNow(characterId, poseId, name, size);
+      } catch (e) { await rm(dir, { recursive: true, force: true }); throw e; }
+    });
+  }
   get library() { return join(this.root, 'library', 'characters'); }
   get episodes() { return join(this.root, 'episodes'); }
   get trash() { return join(this.root, '.trash'); }
@@ -69,10 +107,7 @@ export class WorkspaceStore {
         const character = await this.readCharacter(id);
         if (!Array.isArray(character.poses) || !character.poses.every(p => SLUG.test(p?.id ?? ''))) continue;
         const poseStatus: CharacterSummary['poseStatus'] = {};
-        for (const pose of character.poses) {
-          const dir = this.poseDir(id, pose.id);
-          poseStatus[pose.id] = { rigged: await exists(join(dir, 'rig.json')), hasSource: await exists(join(dir, 'source.png')) };
-        }
+        for (const pose of character.poses) poseStatus[pose.id] = await this.poseStatus(id, pose.id);
         const first = character.poses[0];
         out.push({ id, ...character, poseStatus, thumbnail: first && poseStatus[first.id].hasSource ? `/files/library/${id}/poses/${first.id}/source.png` : null });
       } catch { continue; }

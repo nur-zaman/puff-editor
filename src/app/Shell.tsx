@@ -1,6 +1,7 @@
 // The one React SPA (spec §1): picks the page for the current route.
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Home } from '../home/Home';
+import { CharacterPage } from '../library/CharacterPage';
 import { Link, useRoute } from './router';
 import '../editor/style.css';
 
@@ -33,10 +34,13 @@ export function Shell() {
   switch (route.page) {
     case 'home': return <Home />;
     case 'rig':
-      // Workspace Poses open in the rig editor with #32; until then only the sample and projects/ do
-      if (route.characterId) return <Placeholder title={`${route.characterId} / ${route.poseId}`}><p className="muted">Opening Workspace Poses in the rig editor arrives with #32. <Link href="/rig">Open the rig editor on the sample</Link>.</p></Placeholder>;
-      return <LoadBoundary><Suspense fallback={<main className="muted">Loading the rig editor…</main>}><RigEditor /></Suspense></LoadBoundary>;
-    case 'character': return <Placeholder title={route.characterId}><p className="muted">The Character page arrives with #32.</p></Placeholder>;
+      // a Workspace Pose opens through the server; /rig alone is the sample and projects/
+      return <LoadBoundary><Suspense fallback={<main className="muted">Loading the rig editor…</main>}>
+        {route.characterId && route.poseId
+          ? <RigEditor key={`${route.characterId}/${route.poseId}`} pose={{ characterId: route.characterId, poseId: route.poseId }} />
+          : <RigEditor />}
+      </Suspense></LoadBoundary>;
+    case 'character': return <CharacterPage key={route.characterId} characterId={route.characterId} />;
     case 'episode': return <Placeholder title={route.episodeId}><p className="muted">The Episode editor arrives with #33.</p></Placeholder>;
     case 'not-found': return <Placeholder title="Not found"><p className="muted">Nothing lives at <code>{route.path}</code>.</p></Placeholder>;
   }

@@ -33,8 +33,9 @@ beforeEach(async () => {
   }
   await writeFile(resolve(root, 'projects/nova/built/sprites/sprites.json'), '{}');
 });
-afterEach(async () => { failure.operation = ''; vi.useRealTimers(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { poseAccess = undefined; failure.operation = ''; vi.useRealTimers(); await rm(root, { recursive: true, force: true }); });
 
+let poseAccess: (() => { workspace: string; holds(resource: string, token: string | undefined): boolean } | null) | undefined;
 async function call(path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}, reveal = vi.fn(async (_path: string) => { void _path; })) {
   const request = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as IncomingMessage;
   request.url = path; request.method = method;
@@ -44,7 +45,7 @@ async function call(path: string, method = 'GET', body?: unknown, headers: Recor
     writeHead(status: number, values: Record<string, string>) { result.status = status; result.headers = values; },
     end(value: string | Buffer) { result.body = String(value); },
   } as unknown as ServerResponse;
-  await localProjectMiddleware(root, reveal)(request, response, () => { result.status = 404; });
+  await localProjectMiddleware(root, reveal, undefined, poseAccess)(request, response, () => { result.status = 404; });
   return result;
 }
 
@@ -229,4 +230,48 @@ test('sample copies reserve unused names, carry edits and built assets, and reje
   await symlink(resolve(root, 'projects/nova'), resolve(root, 'samples/miko-qipao/redirect'));
   expect((await call('/__studio/copy-sample', 'POST', edited)).status).toBe(400);
   expect((await call('/__studio/projects/miko-qipao-copy-3/rig.json')).status).toBe(404);
+});
+
+
+test('Workspace Poses open through /__studio/poses; saving needs the Pose lock', async () => {
+  const ws = resolve(root, 'ws'), pose = resolve(ws, 'library/characters/miko/poses/standing');
+  await mkdir(resolve(pose, 'built'), { recursive: true });
+  await writeFile(resolve(pose, 'rig.json'), JSON.stringify(fixture));
+  await writeFile(resolve(pose, 'source.png'), 'synthetic image bytes');
+  await writeFile(resolve(pose, 'built/layers.json'), '{}');
+  const holds = vi.fn((resource: string, token: string | undefined) => resource === 'pose:miko/standing' && token === 'good');
+  poseAccess = () => ({ workspace: ws, holds });
+  const info = await call('/__studio/poses/miko/standing');
+  expect(info.status).toBe(200);
+  expect(JSON.parse(info.body)).toMatchObject({ name: 'miko/standing', baseUrl: '/__studio/poses/miko/standing/', rigFile: 'rig.json', readOnly: false });
+  expect((await call('/__studio/poses/miko/standing/source.png')).body).toBe('synthetic image bytes');
+  // saving without the lock is refused (read-only tab); with it the rig is written
+  const changed = { ...fixture, head: { ...fixture.head, cx: fixture.head.cx + 1 } };
+  expect((await call('/__studio/poses/miko/standing/rig', 'POST', changed)).status).toBe(423);
+  expect((await call('/__studio/poses/miko/standing/rig', 'POST', changed, { 'x-lock-token': 'bad' })).status).toBe(423);
+  expect((await call('/__studio/poses/miko/standing/rig', 'POST', changed, { 'x-lock-token': 'good' })).status).toBe(200);
+  expect(JSON.parse(await readFile(resolve(pose, 'rig.json'), 'utf8')).head.cx).toBe(fixture.head.cx + 1);
+  // bad ids, missing Poses, unbuilt Poses and no Workspace
+  expect((await call('/__studio/poses/Miko/standing')).status).toBe(400);
+  expect((await call('/__studio/poses/miko/ghost')).status).toBe(404);
+  await mkdir(resolve(ws, 'library/characters/miko/poses/draft'), { recursive: true });
+  await writeFile(resolve(ws, 'library/characters/miko/poses/draft/rig.draft.json'), '{}');
+  expect((await call('/__studio/poses/miko/draft')).status).toBe(404);
+  poseAccess = () => null;
+  expect((await call('/__studio/poses/miko/standing')).status).toBe(404);
+});
+
+test('a Workspace reached through a junction (or another letter case) still opens its Poses', async () => {
+  const ws = resolve(root, 'real-ws'), pose = resolve(ws, 'library/characters/miko/poses/standing');
+  await mkdir(resolve(pose, 'built'), { recursive: true });
+  await writeFile(resolve(pose, 'rig.json'), JSON.stringify(fixture));
+  await writeFile(resolve(pose, 'built/layers.json'), '{}');
+  await symlink(ws, resolve(root, 'linked-ws'), 'junction');
+  poseAccess = () => ({ workspace: resolve(root, 'linked-ws'), holds: () => true });
+  expect((await call('/__studio/poses/miko/standing')).status).toBe(200);
+  expect((await call('/__studio/poses/miko/standing/rig', 'POST', fixture, { 'x-lock-token': 't' })).status).toBe(200);
+  if (process.platform === 'win32') {
+    poseAccess = () => ({ workspace: ws.toUpperCase(), holds: () => true });
+    expect((await call('/__studio/poses/miko/standing')).status).toBe(200);
+  }
 });
