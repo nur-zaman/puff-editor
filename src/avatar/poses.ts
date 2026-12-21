@@ -16,13 +16,13 @@ const smoothstep = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 export function resolvePoses(initialPoseId: string, switches: readonly PoseSwitch[], usable: (poseId: string) => boolean, characterPoses: readonly string[]) {
   let initial = usable(initialPoseId) ? initialPoseId : characterPoses.find(usable) ?? null;
   // with no usable Character Pose at all, the Avatar appears at its first usable switch
-  let startAt = -Infinity;
+  let startAt = -Infinity, promoted: string | null = null;
   const skipped: SkippedSwitch[] = [];
   const kept: { s: PoseSwitch; from: string }[] = [];
   let current = initial;
   for (const s of [...switches].sort((a, b) => a.at - b.at)) {
     if (!usable(s.poseId)) { skipped.push({ id: s.id, reason: 'missing-pose' }); continue; }
-    if (current === null) { initial = current = s.poseId; startAt = s.at; continue; }
+    if (current === null) { initial = current = s.poseId; startAt = s.at; promoted = s.id; continue; }
     // of two switches on one frame only the later counts, from the Pose that was showing
     const last = kept[kept.length - 1];
     if (last && last.s.at === s.at) { skipped.push({ id: last.s.id, reason: 'same-frame' }); kept.pop(); current = last.from; }
@@ -51,6 +51,7 @@ export function resolvePoses(initialPoseId: string, switches: readonly PoseSwitc
     }
     return [{ poseId: r.to, weight: 1 }];
   }
-  return { initial, used, switches: resolved, skipped, visibleAt };
+  /** startAt: where the Avatar appears (−∞, or the first usable switch when no Pose was usable); promoted: that switch. */
+  return { initial, startAt, promoted, used, switches: resolved, skipped, visibleAt };
 }
 export type PoseResolution = ReturnType<typeof resolvePoses>;

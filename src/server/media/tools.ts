@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const RHUBARB_VERSION = '1.14.0';
+export { RHUBARB_VERSION } from '../../media/cache-files';
 const appRoot = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 export const tools = {
   ffmpeg: process.env.PUFF_FFMPEG || 'ffmpeg',

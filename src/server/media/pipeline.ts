@@ -12,14 +12,9 @@ import type { MediaEntry } from '../../episode/types';
 import { analyzeAudio } from './analyze';
 import { DECODABLE_VIDEO, mediaEntry, probe, sha256File } from './probe';
 import { RHUBARB_VERSION, rhubarbAvailable, run, tools } from './tools';
+import { cacheFile, type CacheKind } from '../../media/cache-files';
+export { cacheFile, type CacheKind };
 
-export type CacheKind = 'lipsync' | 'loudness' | 'peaks' | 'proxy';
-export const cacheFile = (sha: string, kind: CacheKind) => ({
-  lipsync: `cache/lipsync/${sha}.rhubarb-${RHUBARB_VERSION}.json`,
-  loudness: `cache/loudness/${sha}.k30.json`,
-  peaks: `cache/peaks/${sha}.json`,
-  proxy: `cache/proxy/${sha}.mp4`,
-})[kind];
 
 /** Which caches a media entry needs: Speaker-capable audio gets lip sync, loudness and peaks; undecodable video a proxy. */
 export function neededCaches(entry: MediaEntry): CacheKind[] {
