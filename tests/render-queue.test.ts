@@ -190,6 +190,20 @@ describe('render queue with ffmpeg', () => {
     for (const j of [a, b]) await api(`/api/render/jobs/${j.id}`, { method: 'DELETE' });
   }, 60_000);
 
+  test('a /render tab polling next() while a job is being queued: both saves of job.json land (#63)', async () => {
+    // queuing opens /render first, so its next() can take the job while create() is still writing it
+    for (let i = 0; i < 10; i++) {
+      let queued = false;
+      const statuses: number[] = [];
+      const poll = (async () => { while (!queued) statuses.push((await fetch(`${base}/api/render/next`, { method: 'POST' })).status); })();
+      const created = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } }).finally(() => { queued = true; });
+      await poll;
+      statuses.push((await fetch(`${base}/api/render/next`, { method: 'POST' })).status);
+      expect(statuses.filter(s => s !== 200)).toEqual([]);
+      await api(`/api/render/jobs/${created.job.id}`, { method: 'DELETE' });
+    }
+  }, 60_000);
+
   test('a short segment is refused, and only whole frames are accepted', async () => {
     const { job } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: episode(), range: { start: 0, end: 5 } });
     await post('/api/render/next');
