@@ -12,6 +12,8 @@ import { episodeLength } from '../../episode/edits';
 import { validateEpisode } from '../../episode/validate';
 import { RenderQueue } from '../render/queue';
 import { MediaPipeline, sweepScratch } from '../media/pipeline';
+import { rhubarbAvailable, rhubarbInstallable, ToolError } from '../media/tools';
+import { installRhubarb } from '../../../tools/fetch-rhubarb.mjs';
 import { EventHub } from './events';
 import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
@@ -35,7 +37,10 @@ export interface WorkspaceServerOptions {
   appRoot?: string;
   /** Frames per render segment (spec §11: 1800); smaller only for checks. */
   segmentFrames?: number;
+  /** Test-only overrides of the Install Rhubarb download (a stubbed fetch, a scratch target). */
+  rhubarbInstall?: Pick<InstallOptions, 'fetch' | 'sha256' | 'target'>;
 }
+type InstallOptions = NonNullable<Parameters<typeof installRhubarb>[0]>;
 
 export function createWorkspaceServer(root: string, options: WorkspaceServerOptions = {}) {
   root = resolve(root);
@@ -57,6 +62,29 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
   // render events go to every open tab after each batch of frames: they leave out the Episode snapshot
   renders = new RenderQueue(store, media, event => events.send('render', 'snapshot' in event ? { ...event, snapshot: undefined } : event), { segmentFrames: options.segmentFrames });
   const queue = renders;
+  // Install Rhubarb (#76): the fetch-rhubarb script's own download, sha256 check and unpack, into
+  // vendor/rhubarb only; one install at a time, progress as events
+  let installing: Promise<void> | null = null;
+  const toolStatus = () => ({ rhubarb: { available: rhubarbAvailable(), installable: rhubarbInstallable(), installing: !!installing } });
+  const installRhubarbNow = () => installing ??= (async () => {
+    let last = -1;
+    try {
+      await installRhubarb({
+        ...options.rhubarbInstall,
+        onProgress: p => {
+          if (p.phase === 'unpack') { events.send('rhubarb-install', { state: 'unpacking' }); return; }
+          const pct = p.total ? Math.floor(100 * p.received / p.total) : -1;
+          if (pct !== last) { last = pct; events.send('rhubarb-install', { state: 'downloading', received: p.received, total: p.total }); }
+        },
+        log: line => console.log(`[workspace] ${line}`),
+      });
+      events.send('rhubarb-install', { state: 'done' });
+    } catch (error) {
+      console.error('[workspace] Installing Rhubarb failed:', error);
+      events.send('rhubarb-install', { state: 'failed', error: (error as Error).message });
+      throw new StoreError(502, `Installing Rhubarb failed: ${(error as Error).message}. Run \`npm run setup\`, or start.bat, to see the full output.`);
+    } finally { installing = null; }
+  })();
   const swept = new Set<string>();
   const ready = store.ensure().then(() => { if (options.watch !== false) events.watchLibrary(store.root); });
 
@@ -239,7 +267,12 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         const errors = await media.prepare(store.episodeDir(p[0]), entries);
         json(200, { status: await media.status(store.episodeDir(p[0]), entries), errors }); return true;
       }
-      if ((p = route('POST', 'episodes/:/cache-status'))) { await store.openEpisode(p[0]); json(200, { status: await media.status(store.episodeDir(p[0]), mediaOf(await body(req))) }); return true; }
+      if ((p = route('POST', 'episodes/:/cache-status'))) {
+        await store.openEpisode(p[0]);
+        const entries = mediaOf(await body(req)), dir = store.episodeDir(p[0]);
+        // errors say why a cache is still missing (a missing tool, a failed build), so the editor can show it
+        json(200, { status: await media.status(dir, entries), errors: media.errors(dir, entries) }); return true;
+      }
       if ((p = route('DELETE', 'episodes/:/cache/lipsync'))) { requireLock(p[0]); await media.clearLipsync(store.episodeDir(p[0])); json(200, { cleared: true }); return true; }
       if ((p = route('PUT', 'episodes/:')) || (p = route('PUT', 'episodes/:/autosave'))) {
         const autosave = parts.length === 3;
@@ -254,6 +287,15 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         json(200, { trashedTo }); return true;
       }
       if ((p = route('POST', 'trash/empty'))) { await store.emptyTrash(); json(200, { emptied: true }); return true; }
+
+      // External tools
+      if ((p = route('GET', 'tools'))) { json(200, toolStatus()); return true; }
+      if ((p = route('POST', 'tools/rhubarb/install'))) {
+        // never downloads to a path the user chose: only into vendor/rhubarb
+        if (!rhubarbInstallable()) throw new StoreError(409, 'PUFF_RHUBARB points somewhere other than vendor/rhubarb, so the app will not install Rhubarb there. Point PUFF_RHUBARB at rhubarb.exe, or unset it and use Install Rhubarb.');
+        await installRhubarbNow();
+        json(200, toolStatus()); return true;
+      }
 
       // Render queue (spec §11): the editor queues jobs, the /render page runs them
       if ((p = route('POST', 'episodes/:/render'))) {
@@ -297,9 +339,13 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
 
       throw new StoreError(404, 'Not found.');
     } catch (error) {
-      if (res.headersSent) { res.end(); return true; }
+      // a client that went away (a closed tab, a cancelled image load) is not an error worth logging
+      if (res.headersSent) { if (!(error instanceof StoreError) && !res.destroyed) console.error(`[workspace] ${req.method} ${url.pathname} failed mid-response:`, error); res.end(); return true; }
       if (error instanceof StoreError) json(error.status, { error: error.message, ...(error.detail ? { detail: error.detail } : {}) });
-      else json(500, { error: 'Workspace operation failed.' });
+      // a tool's message names what failed (a missing ffmpeg, its exit status), so it is passed on
+      else if (error instanceof ToolError) { console.error(`[workspace] ${req.method} ${url.pathname}: ${error.message}`); json(500, { error: error.message }); }
+      // anything else is a bug: the client gets a generic message, the server log the stack
+      else { console.error(`[workspace] ${req.method} ${url.pathname} failed:`, error); json(500, { error: 'Workspace operation failed.' }); }
       return true;
     }
   }

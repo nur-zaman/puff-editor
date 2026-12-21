@@ -11,14 +11,15 @@ import { pipeline } from 'node:stream/promises';
 import type { MediaEntry } from '../../episode/types';
 import { analyzeAudio } from './analyze';
 import { DECODABLE_VIDEO, mediaEntry, probe, sha256File } from './probe';
-import { RHUBARB_VERSION, rhubarbAvailable, run, tools } from './tools';
+import { missingToolMessage, MissingToolError, RHUBARB_VERSION, rhubarbAvailable, run, tools } from './tools';
 import { cacheFile, type CacheKind } from '../../media/cache-files';
 export { cacheFile, type CacheKind };
 
 
 /** Which caches a media entry needs: Speaker-capable audio gets lip sync, loudness and peaks; undecodable video a proxy. */
 export function neededCaches(entry: MediaEntry): CacheKind[] {
-  if (entry.kind === 'audio') return rhubarbAvailable() ? ['lipsync', 'loudness', 'peaks'] : ['loudness', 'peaks'];
+  // lip sync is needed even without Rhubarb: its job then fails, naming Rhubarb and how to install it
+  if (entry.kind === 'audio') return ['lipsync', 'loudness', 'peaks'];
   if (entry.kind === 'video' && entry.proxy) return ['proxy'];
   return [];
 }
@@ -41,10 +42,15 @@ export function safeName(name: string) {
   return (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem) ? `${stem}_` : stem) + ext;
 }
 
+/** Lip sync can't be made because Rhubarb isn't installed. */
+export class RhubarbMissing extends MissingToolError {}
+
 export class MediaPipeline {
   private running = new Map<string, Promise<void>>();
   private imports = new Map<string, Promise<unknown>>();
   private lipsyncGeneration = new Map<string, number>();
+  /** The last failure of each cache job (episodeDir, sha, kind), until it succeeds. */
+  private failures = new Map<string, { message: string; rhubarb: boolean }>();
   constructor(private onProgress: (episodeDir: string, event: Parameters<Progress>[0]) => void = () => undefined) {}
 
   /**
@@ -96,9 +102,22 @@ export class MediaPipeline {
   /** @param only build just these kinds of cache (default: all a media entry needs) */
   async prepare(episodeDir: string, media: Iterable<MediaEntry>, only?: readonly CacheKind[]): Promise<string[]> {
     const jobs: Promise<void>[] = [];
-    for (const entry of media) for (const kind of neededCaches(entry)) if (!only || only.includes(kind)) jobs.push(this.ensure(episodeDir, entry, kind));
-    // one failing cache doesn't stop the others; the errors are reported together
-    return (await Promise.allSettled(jobs)).flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []);
+    const entries = [...media];
+    for (const entry of entries) for (const kind of neededCaches(entry)) if (!only || only.includes(kind)) jobs.push(this.ensure(episodeDir, entry, kind));
+    // one failing cache doesn't stop the others; the errors are reported together, each once
+    const failed = (await Promise.allSettled(jobs)).flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []);
+    return [...new Set(failed)];
+  }
+
+  /** Why caches of these media entries are missing: a missing tool, or the last failure of a cache job. */
+  errors(episodeDir: string, media: Iterable<MediaEntry>) {
+    const out: string[] = [];
+    for (const entry of media) for (const kind of neededCaches(entry)) {
+      const failure = this.failures.get(this.key(episodeDir, entry, kind));
+      // a missing Rhubarb that has been installed since is no longer a reason
+      if (failure && !(failure.rhubarb && rhubarbAvailable())) out.push(failure.message);
+    }
+    return [...new Set(out)];
   }
 
   /** Cache files that exist now, per media sha. */
@@ -118,12 +137,22 @@ export class MediaPipeline {
     this.lipsyncGeneration.set(episodeDir, (this.lipsyncGeneration.get(episodeDir) ?? 0) + 1);
     await rm(join(episodeDir, 'cache', 'lipsync'), { recursive: true, force: true }); }
 
+  // loudness and peaks come from one decode pass, so they share a job
+  private key(episodeDir: string, entry: MediaEntry, kind: CacheKind) { return `${episodeDir}\0${entry.sha256}\0${kind === 'peaks' ? 'loudness' : kind}`; }
+
   private ensure(episodeDir: string, entry: MediaEntry, kind: CacheKind): Promise<void> {
-    // loudness and peaks come from one decode pass, so they share a job
-    const key = `${episodeDir}\0${entry.sha256}\0${kind === 'peaks' ? 'loudness' : kind}`;
+    const key = this.key(episodeDir, entry, kind);
     const pending = this.running.get(key);
     if (pending) return pending;
-    const job = this.build(episodeDir, entry, kind === 'peaks' ? 'loudness' : kind).finally(() => this.running.delete(key));
+    const job = this.build(episodeDir, entry, kind === 'peaks' ? 'loudness' : kind).then(
+      () => { this.failures.delete(key); },
+      (error: Error) => {
+        // a missing tool is the same message for every file; any other failure names its file
+        const message = error instanceof MissingToolError ? error.message : `${entry.file}: ${error.message}`;
+        this.failures.set(key, { message, rhubarb: error instanceof RhubarbMissing });
+        throw new Error(message);
+      },
+    ).finally(() => this.running.delete(key));
     this.running.set(key, job);
     return job;
   }
@@ -141,6 +170,7 @@ export class MediaPipeline {
       const pct = Math.floor(value * 100);
       if (pct !== last) { last = pct; this.onProgress(episodeDir, { sha256: sha, step, value: pct / 100 }); }
     };
+    if (kind === 'lipsync' && !rhubarbAvailable()) throw new RhubarbMissing(missingToolMessage('rhubarb'));
     progress(kind, 0);
     if (kind === 'lipsync') {
       const cues = await lipsync(source, episodeDir, v => progress('lipsync', v));

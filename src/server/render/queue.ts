@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Episode } from '../../episode/types';
 import { renderAlphaAudio, renderMasterAudio } from '../audio/mix';
 import type { MediaPipeline } from '../media/pipeline';
-import { tools } from '../media/tools';
+import { missingToolMessage, rhubarbAvailable, startError, tools } from '../media/tools';
 import { StoreError, type WorkspaceStore } from '../workspace/store';
 import { audioFile, encoderArgs, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
 
@@ -94,6 +94,8 @@ export class RenderQueue {
   async create(episodeId: string, kind: RenderKind, snapshot: Episode, range: { start: number; end: number }) {
     await this.loaded;
     if (!(range.end > range.start) || range.start < 0) throw new StoreError(400, 'The render range is empty.');
+    // a render never goes ahead without lip sync (#76)
+    if (needsLipsync(snapshot) && !rhubarbAvailable()) throw new StoreError(424, missingToolMessage('rhubarb'));
     const poseHashes: Record<string, string> = {};
     for (const key of usedPoses(snapshot)) {
       const [c, p] = key.split('/');
@@ -172,6 +174,12 @@ export class RenderQueue {
   /** Prepare: builds any missing cache the snapshot needs, through the normal pipeline. */
   async prepare(id: string) {
     const job = await this.setPhase(id, 'prepare');
+    // a job queued before Rhubarb went missing fails here instead of rendering without lip sync
+    if (needsLipsync(job.snapshot) && !rhubarbAvailable()) {
+      const message = missingToolMessage('rhubarb');
+      await this.fail(id, message);
+      throw new StoreError(424, message);
+    }
     const errors = await this.media.prepare(this.store.episodeDir(job.episodeId), Object.values(job.snapshot.media));
     if (errors.length) { job.warnings.push(...errors.map(e => `Prepare: ${typeof e === 'string' ? e : JSON.stringify(e)}`)); await this.save(job); }
     return job;
@@ -206,7 +214,7 @@ export class RenderQueue {
     child.stderr.on('data', (c: Buffer) => { writing.stderr = (writing.stderr + c.toString('utf8')).slice(-8000); });
     child.stdin.on('error', () => undefined);   // a killed encoder: the frames POST reports it
     writing.done = new Promise((done, fail) => {
-      child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+      child.on('error', e => fail(new StoreError(500, startError(tools.ffmpeg, e).message)));
       child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${writing.stderr.trim().split('\n').slice(-2).join(' ')}`)));
     });
     writing.done.catch(() => undefined);
@@ -328,6 +336,9 @@ export class RenderQueue {
   async close() { if (this.writing) await this.killWriting(this.writing.jobId); }
 }
 
+/** A Speaker track with audio gets lip sync, so rendering it needs Rhubarb. */
+const needsLipsync = (episode: Episode) => episode.avatars.some(a => episode.media[a.speaker.media]?.kind === 'audio');
+
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 function runFfmpeg(args: string[]) {
@@ -335,7 +346,7 @@ function runFfmpeg(args: string[]) {
     const child = spawn(tools.ffmpeg, args, { windowsHide: true });
     let stderr = '';
     child.stderr.on('data', (c: Buffer) => { stderr = (stderr + c.toString('utf8')).slice(-8000); });
-    child.on('error', e => fail(new StoreError(500, `ffmpeg could not start: ${e.message}`)));
+    child.on('error', e => fail(new StoreError(500, startError(tools.ffmpeg, e).message)));
     child.on('close', code => code === 0 ? done() : fail(new StoreError(500, `ffmpeg exited with ${code}: ${stderr.trim().split('\n').slice(-2).join(' ')}`)));
   });
 }

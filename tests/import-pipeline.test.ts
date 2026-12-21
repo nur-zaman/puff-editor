@@ -95,7 +95,7 @@ describe('import', () => {
 
   test('caches loudness (30 fps) and peaks, keyed by sha256', async () => {
     const result = await post('/api/episodes/ep1/prepare', { media: { m1: entry } }) as { status: Record<string, Record<string, boolean>> };
-    expect(result.status[entry.sha256]).toEqual(rhubarbAvailable() ? { lipsync: true, loudness: true, peaks: true } : { loudness: true, peaks: true });
+    expect(result.status[entry.sha256]).toEqual({ lipsync: rhubarbAvailable(), loudness: true, peaks: true });
     const loudness = JSON.parse(readFileSync(join(dir(), cacheFile(entry.sha256, 'loudness')), 'utf8'));
     expect(loudness.fps).toBe(30);
     expect(loudness.db).toHaveLength(90);
@@ -148,7 +148,8 @@ describe('import', () => {
     await fetch(`${base}/api/episodes/ep1`);
     await waitFor(() => Object.values(media).every(m => (m.kind === 'audio' ? (rhubarbAvailable() ? ['lipsync', 'loudness', 'peaks'] as const : ['loudness', 'peaks'] as const) : m.proxy ? ['proxy'] as const : []).every(k => existsSync(join(dir(), cacheFile(m.sha256, k))))), 120_000);
     const after = await post('/api/episodes/ep1/cache-status', { media }) as { status: Record<string, Record<string, boolean>> };
-    expect(Object.values(after.status).flatMap(Object.values).every(Boolean)).toBe(true);
+    // without Rhubarb lip sync stays missing (and is reported as a media error)
+    expect(Object.values(after.status).flatMap(row => Object.entries(row).filter(([k]) => rhubarbAvailable() || k !== 'lipsync').map(([, v]) => v)).every(Boolean)).toBe(true);
   }, 180_000);
 
   test('same-named different files never overwrite each other; device names are avoided', async () => {

@@ -6,6 +6,8 @@ Status: **building**. The build spec is [docs/build-spec.md](docs/build-spec.md)
 
 ## Running it
 
+Prerequisites: Node.js 22.17+ and **ffmpeg** (with ffprobe) on PATH. Puff Editor does not install ffmpeg; get a Windows build from https://ffmpeg.org/download.html, or set `PUFF_FFMPEG` and `PUFF_FFPROBE` to the full paths of `ffmpeg.exe` and `ffprobe.exe`. Rhubarb Lip Sync is installed for you (below); without it, lip sync can't be made and renders are refused until you run `npm run setup`, or start.bat, or click **Install Rhubarb** in the editor.
+
 Windows: run `start.bat` (optionally `start.bat D:\my-workspace`). It installs dependencies, fetches Rhubarb Lip Sync into `vendor/rhubarb/`, seeds the Workspace and starts the local server at http://127.0.0.1:5173/.
 
 The Workspace (Library and Episodes) is `PUFF_WORKSPACE`, or the argument to `start.bat`, and defaults to `./workspace` beside the app (git-ignored). Manually: `npm ci`, `npm run setup`, `npm run dev`.

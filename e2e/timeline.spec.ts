@@ -114,6 +114,51 @@ test('an Episode that does not exist shows an error with a way home', async ({ p
 });
 
 
+test('a Speaker cache that cannot be made (a missing tool) is named in a banner', async ({ page }) => {
+  // the e2e servers have every tool, so the server's answer is replaced with what a missing ffmpeg
+  // and Rhubarb report (tests/missing-tools.test.ts checks the server side)
+  seedEpisode('tl-notools');
+  rmSync(path.join(W, 'episodes/tl-notools/cache/lipsync'), { recursive: true, force: true });
+  const ffmpeg = 'ffmpeg was not found at PUFF_FFMPEG=C:/nope/ffmpeg.exe. Point PUFF_FFMPEG at ffmpeg.exe, or unset it to use ffmpeg from PATH.';
+  const rhubarb = 'Rhubarb was not found at C:/app/vendor/rhubarb/rhubarb.exe, so lip sync can\'t be made. To install it, run `npm run setup`, or start.bat (or use Install Rhubarb in the editor).';
+  let installed = false;
+  await page.route('**/api/episodes/tl-notools/cache-status', route => route.fulfill({ json: { status: {}, errors: installed ? [ffmpeg] : [ffmpeg, rhubarb] } }));
+  await page.route('**/api/tools', route => route.fulfill({ json: { rhubarb: { available: false, installable: true, installing: false } } }));
+  // the install answers after a moment, so the progress line shows first
+  await page.route('**/api/tools/rhubarb/install', async route => {
+    await new Promise(r => setTimeout(r, 500));
+    installed = true;
+    await route.fulfill({ json: { rhubarb: { available: true, installable: true, installing: false } } });
+  });
+  await page.goto(base + '/episode/tl-notools');
+  const banner = page.getByTestId('media-errors');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("can't be made");
+  await expect(banner.getByRole('listitem')).toHaveText([ffmpeg, rhubarb]);
+  await banner.getByRole('button', { name: 'Install Rhubarb' }).click();
+  await expect(page.getByTestId('rhubarb-install-status')).toHaveText(/Downloading Rhubarb/);
+  await expect(page.getByTestId('rhubarb-install-status')).toHaveText('Rhubarb is installed. Lip sync is being built; the Lip sync lanes fill in as each track finishes.');
+  // the Rhubarb error goes; the ffmpeg one stays
+  await expect(banner.getByRole('listitem')).toHaveText([ffmpeg]);
+  await expect(banner.getByRole('button', { name: 'Install Rhubarb' })).toHaveCount(0);
+  await banner.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(banner).toHaveCount(0);
+});
+
+test('a failed Rhubarb install says why, and the button stays for another try', async ({ page }) => {
+  seedEpisode('tl-notools2');
+  rmSync(path.join(W, 'episodes/tl-notools2/cache/lipsync'), { recursive: true, force: true });
+  const rhubarb = 'Rhubarb was not found at C:/app/vendor/rhubarb/rhubarb.exe, so lip sync can\'t be made. To install it, run `npm run setup`, or start.bat (or use Install Rhubarb in the editor).';
+  await page.route('**/api/episodes/tl-notools2/cache-status', route => route.fulfill({ json: { status: {}, errors: [rhubarb] } }));
+  await page.route('**/api/tools', route => route.fulfill({ json: { rhubarb: { available: false, installable: true, installing: false } } }));
+  await page.route('**/api/tools/rhubarb/install', route => route.fulfill({ status: 502, json: { error: 'Installing Rhubarb failed: Download failed: HTTP 404.' } }));
+  await page.goto(base + '/episode/tl-notools2');
+  const banner = page.getByTestId('media-errors');
+  await banner.getByRole('button', { name: 'Install Rhubarb' }).click();
+  await expect(page.getByTestId('rhubarb-install-status')).toHaveText('Installing Rhubarb failed: Download failed: HTTP 404.');
+  await expect(banner.getByRole('button', { name: 'Install Rhubarb' })).toBeEnabled();
+});
+
 test('a new Episode with no Avatars opens; a file from a newer app or with errors says so instead of crashing', async ({ page }) => {
   json(path.join(W, 'episodes/tl-empty/episode.json'), createEpisode('landscape'));
   await page.goto(base + '/episode/tl-empty');
