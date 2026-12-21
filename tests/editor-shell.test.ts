@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { cornerFactor } from '../src/scene/layout';
 import { keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
+import { markerWidths } from '../src/timeline/view';
 
 describe('save status', () => {
   const base = { save: { kind: 'idle' as const }, dirty: true, autosavedAt: null, autosaveError: null };
@@ -48,5 +49,18 @@ describe('the Avatar scale handle (#67)', () => {
   test('a diagonal drag follows the axis that changed more, relative to the size', () => {
     expect(cornerFactor(300, 600, 40, -40)).toBeCloseTo(340 / 300);
     expect(cornerFactor(300, 600, -40, 40)).toBeCloseTo(260 / 300);
+  });
+});
+
+describe('marker widths at a low zoom (#70)', () => {
+  test('a marker reaches no further than the next one, at least the minimum', () => {
+    // 12.25 px/s at 30 fps: Motions at 3 s and 4 s are 12.25 px apart
+    expect(markerWidths([90, 120], 12.25 / 30)).toEqual([12.25, undefined]);
+    expect(markerWidths([90, 95], 12.25 / 30)).toEqual([12, undefined]);
+    expect(markerWidths([0, 300], 1)).toEqual([300, undefined]);
+  });
+  test('order on the lane, not in the list, decides; markers at the same frame get the minimum', () => {
+    expect(markerWidths([120, 90, 120], 1)).toEqual([12, 30, undefined]);
+    expect(markerWidths([], 1)).toEqual([]);
   });
 });

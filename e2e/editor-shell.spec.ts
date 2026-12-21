@@ -204,3 +204,22 @@ test('the Avatar scale handle grows the Avatar when dragged right, not only down
   await drag(-40, 0);
   await expect.poll(async () => Number(await scale.inputValue())).toBeLessThan(grown - 0.05);
 });
+
+test('Motions 1 s apart at fit zoom: the earlier one can still be clicked (#70)', async ({ page }) => {
+  await open(page);
+  // Motions at 3 s and 4 s on the guest's lane (target Sam)
+  await page.keyboard.press('BracketRight');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('m');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('m');
+  await page.keyboard.press('Escape');
+  const at3 = page.locator('[data-lane="motions:guest"] [data-testid="motion"][aria-label*="00:03:00"]');
+  await expect(at3).toHaveCount(1);
+  await at3.click({ position: { x: 4, y: 6 } });
+  await expect(at3).toHaveClass(/selected/);
+  await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('90');
+  // its label is cut at the next marker instead of running under it
+  const [a, b] = await Promise.all([at3.boundingBox(), page.locator('[data-lane="motions:guest"] [aria-label*="00:04:00"]').boundingBox()]);
+  expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 0.5);
+});

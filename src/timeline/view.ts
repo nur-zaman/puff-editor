@@ -37,6 +37,22 @@ export function timecode(frame: number): string {
   return h ? `${h}:${p(m)}:${p(ss)}:${p(ff)}` : `${p(m)}:${p(ss)}:${p(ff)}`;
 }
 
+/**
+ * The widest each marker on a lane may be, in px: up to the next marker, so at a low zoom a label is
+ * cut short instead of covering its neighbour (#70); never below `min`, so a marker stays clickable.
+ * Keyed by marker index; the last marker (and one alone at its frame) is unlimited.
+ */
+export function markerWidths(ats: readonly number[], pxPerFrame: number, min = 12): (number | undefined)[] {
+  const order = ats.map((at, i) => ({ at, i })).sort((a, b) => a.at - b.at || a.i - b.i);
+  const out: (number | undefined)[] = ats.map(() => undefined);
+  order.forEach((m, k) => {
+    const next = order.slice(k + 1).find(n => n.at > m.at);
+    if (next) out[m.i] = Math.max(min, (next.at - m.at) * pxPerFrame);
+    else if (k + 1 < order.length) out[m.i] = min;   // another marker at the same frame draws over it
+  });
+  return out;
+}
+
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 150, 300, 600, 900, 1800, 3600, 9000, 18000, 36000, 108000];
 /** Ruler ticks at least `minPx` apart: whole frames when zoomed in, whole seconds or minutes out. */
 export function rulerTicks(v: View, minPx = 70): { frame: number; label: string }[] {

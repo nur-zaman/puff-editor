@@ -68,7 +68,7 @@
 .item.clip.behind { background: #44395e; }
 .item.clip.cutaway { background: #5e3a3a; }
 .item.clip.background { background: #2f4a44; border-color: #4a6a62; }
-.marker { position: absolute; top: 2px; transform: translateX(-5px); white-space: nowrap; font-size: 11px; cursor: pointer; }
+.marker { position: absolute; top: 2px; transform: translateX(-5px); white-space: nowrap; font-size: 11px; cursor: pointer; overflow: hidden; box-sizing: border-box; }
 .marker .diamond { margin-right: 3px; font-size: 10px; }
 .marker.selected { text-decoration: underline; }
 .marker.pose-switch { top: 3px; padding: 0 4px; border-left: 2px solid #e8e8f0; transform: none; color: #e8f2ff; background: rgba(0, 0, 0, 0.35); }
