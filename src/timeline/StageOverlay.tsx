@@ -21,9 +21,11 @@ function updateBox(e: Episode, clipId: string, change: (b: Box) => Box): Episode
   return { ...e, overlays: e.overlays.map(lane => lane.map(c => c.id === clipId && c.box ? { ...c, box: change(c.box) } : c)) };
 }
 
-export function StageOverlay({ episode, player, frame, editable, target, onTarget, commit }: {
+export function StageOverlay({ episode, player, frame, editable, target, onTarget, commit, names = {} }: {
   episode: Episode; player: Preview | null; frame: number; editable: boolean; target: number;
   onTarget: (index: number) => void; commit: (next: Episode) => void;
+  /** Avatar display names by id, for the handles' accessible names */
+  names?: Record<string, string>;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -86,10 +88,10 @@ export function StageOverlay({ episode, player, frame, editable, target, onTarge
       return <div key={id} className={`layout-avatar${index === target ? ' selected' : ''}`} style={pct(r, shown)} data-testid="layout-avatar" data-avatar={id}
         onPointerDown={e => { onTarget(index); begin(e, { kind: 'move', avatarId: id }); }} {...handlers}>
         {index === target && <>
-          <button type="button" className="layout-flip" aria-label={`Flip ${id}`} title="Flip"
+          <button type="button" className="layout-flip" aria-label={`Flip ${names[id] ?? id}`} title="Flip"
             onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); commit(updateAvatar(episode, id, x => ({ ...x, layout: { ...x.layout, flip: !x.layout.flip } }))); }}>⇋</button>
-          <span className="layout-handle" data-testid="layout-scale" aria-label={`Scale ${id}`}
+          <span className="layout-handle" data-testid="layout-scale" aria-label={`Scale ${names[id] ?? id}`}
             onPointerDown={e => begin(e, { kind: 'scale', avatarId: id, w0: r.w, h0: r.h })} {...handlers} />
           <span className="layout-readout">{Math.round(a.layout.x)}, {Math.round(a.layout.y)} · ×{a.layout.scale}{a.layout.flip ? ' · flipped' : ''}</span>
         </>}

@@ -287,6 +287,24 @@ test('an Overlay box has X/Y/W/H fields and fits to the media aspect (#72)', asy
   await expect(page.getByTestId('box-fields')).toHaveCount(0);
 });
 
+test('preview handles are named after the Avatar; the Inspector and page load log no key warning or favicon 404 (#74)', async ({ page }) => {
+  const warnings: string[] = [], missing: string[] = [];
+  page.on('console', m => { if (m.text().includes('unique "key"')) warnings.push(m.text()); });
+  page.on('response', r => { if (r.status() === 404) missing.push(r.url()); });
+  await open(page);
+  // the target Avatar is host, shown as Nur
+  await expect(page.getByRole('button', { name: 'Flip Nur' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByLabel('Scale Nur')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Flip host' })).toHaveCount(0);
+  // every kind of Inspector with frame fields
+  for (const [key, testId] of [['overlays:0', 'overlay'], ['background', 'background'], ['expressions:host', 'expression'], ['motions:host', 'motion'], ['mute:host', 'mute']]) {
+    await items(page, key, testId).first().click();
+    await expect(page.getByTestId('inspector-fields')).toBeVisible();
+  }
+  expect(warnings).toEqual([]);
+  expect(missing.filter(u => u.includes('favicon'))).toEqual([]);
+});
+
 test('autosave, explicit save, restoring an autosave, and a read-only second tab', async ({ page, context }) => {
   await open(page);
   await page.keyboard.press('m');

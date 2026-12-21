@@ -60,7 +60,7 @@ function ItemFields({ episode, data, names, selection, editable, commit, onDelet
   const span = itemSpan(episode, selection);
   if (!span) return <p className="muted">Nothing selected.</p>;
   const set = (patch: Record<string, unknown>) => commit(updateItem(episode, selection, patch));
-  const frames = (label: string, key: string, v: number) => <NumberField label={label} value={v} min={0} disabled={!editable} onCommit={n => set({ [key]: Math.round(n) })} suffix={<span className="muted small">{timecode(v)}</span>} />;
+  const frames = (label: string, key: string, v: number) => <NumberField key={key} label={label} value={v} min={0} disabled={!editable} onCommit={n => set({ [key]: Math.round(n) })} suffix={<span className="muted small">{timecode(v)}</span>} />;
   const rows: ReactNode[] = [];
   let title = '';
   if (selection.kind === 'overlay' || selection.kind === 'background') {
