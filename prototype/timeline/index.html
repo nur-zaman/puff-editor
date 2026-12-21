@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · Puff Editor timeline feel</title>
+<!--
+  PROTOTYPE, throwaway. Wayfinder ticket "What should the timeline feel like?" (issue #11).
+  Three structurally different timeline layouts on one page, switchable with ?variant=A|B|C,
+  the floating bottom bar, or Alt+Left/Right. All three edit ONE in-memory fake Episode:
+  2 Avatars, 20 minutes, 30 fps. No audio, no persistence. Double-click this file to open it.
+  A  Track stack      : classic NLE, one lane per item kind, grouped by Avatar, preview + inspector on top
+  B  Avatar lanes     : one dense composite lane per Avatar, timeline-first, PiP preview, popover inspector
+  C  Overview + kind  : lanes grouped by item kind (Avatars as sub-rows), palette drag-and-drop, whole-episode overview strip
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#15141a;color:#ddd;font:12px/1.35 system-ui,Segoe UI,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:#ddd;background:#26252e;border:1px solid #3a3944;border-radius:4px;padding:2px 6px}
+button:hover{background:#302f3a}
+input[type=number]{width:80px}
+.muted{color:#888}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+kbd{background:#2c2b35;border:1px solid #45444f;border-bottom-width:2px;border-radius:3px;padding:0 4px;font:11px ui-monospace,monospace}
+
+/* timeline */
+.tl{position:relative;display:flex;flex-direction:column;overflow:hidden;background:#1b1a21;user-select:none}
+.tl-top{display:flex;height:24px;flex:none;border-bottom:1px solid #333}
+.tl-corner{flex:none;background:#1f1e26;border-right:1px solid #333;padding:4px 6px;color:#999;overflow:hidden;white-space:nowrap}
+.tl-ruler{flex:1;height:24px;cursor:ew-resize;min-width:0}
+.tl-body{flex:1;overflow-y:auto;overflow-x:hidden;position:relative}
+.tl-row{display:flex;border-bottom:1px solid #2a2930;position:relative}
+.tl-head{flex:none;background:#1f1e26;border-right:1px solid #333;padding:3px 6px;overflow:hidden;white-space:nowrap;color:#bbb}
+.tl-track{flex:1;position:relative;overflow:hidden;min-width:0}
+.tl-row.grp .tl-head{color:#fff;font-weight:600;cursor:pointer;background:#25242d}
+.tl-row.grp .tl-track{background:#1f1e25}
+.lay{position:absolute;left:0;right:0}
+canvas.lay{width:100%;cursor:ew-resize}
+.lay.pass{pointer-events:none}
+.lay.pass .it{pointer-events:auto}
+.tl-ph{position:absolute;top:0;bottom:0;width:1px;background:#ff4d5e;left:0;pointer-events:none;z-index:30}
+.tl-ph::before{content:"";position:absolute;top:0;left:-5px;border:5px solid transparent;border-top:7px solid #ff4d5e}
+.tl-snap{position:absolute;top:24px;bottom:0;width:1px;background:#7fd7ff;left:0;pointer-events:none;z-index:29;display:none}
+.it{position:absolute;top:1px;bottom:1px;cursor:grab}
+.it.rg{background:color-mix(in srgb,var(--c) 45%,#1b1a21);border:1px solid var(--c);border-radius:3px;overflow:hidden;white-space:nowrap}
+.it.rg .lb{position:absolute;left:4px;top:50%;transform:translateY(-50%);color:#fff;font-size:11px;pointer-events:none;text-shadow:0 1px 1px #000}
+.it.rg .fl,.it.rg .fr{position:absolute;top:0;bottom:0;pointer-events:none}
+.it.rg .fl{left:0;background:linear-gradient(90deg,#1b1a21cc,transparent)}
+.it.rg .fr{right:0;background:linear-gradient(270deg,#1b1a21cc,transparent)}
+.it .h{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;z-index:2}
+.it .h[data-edge=l]{left:0}.it .h[data-edge=r]{right:0}
+.it .h:hover{background:#fff4}
+.it.k-mute{background:repeating-linear-gradient(45deg,#0008 0 4px,#ff5a5a55 4px 8px);border-color:#ff5a5a}
+.it.mk{width:12px;margin-left:-6px;overflow:visible}
+.it.mk b{position:absolute;left:1px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--c);transform:rotate(45deg);border:1px solid #000}
+.it.mk .lb{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:10px;color:#ccc;white-space:nowrap;pointer-events:none}
+.it.ps{width:10px;margin-left:-5px;overflow:visible;z-index:3}
+.it.ps::before{content:"";position:absolute;left:4px;top:0;bottom:0;width:2px;background:#fff}
+.it.ps .lb{position:absolute;left:8px;top:0;font-size:10px;background:#000a;padding:0 3px;border-radius:2px;white-space:nowrap;pointer-events:none}
+.it.sel{outline:2px solid #fff;outline-offset:0;z-index:4}
+.it.mk.sel b,.it.ps.sel::before{box-shadow:0 0 0 2px #fff}
+.it.mk.sel{outline:none}.it.ps.sel{outline:none}
+.seg{position:absolute;top:0;bottom:0;pointer-events:none;color:#fff9;font-size:10px;padding:2px 0 0 14px;white-space:nowrap;overflow:hidden}
+
+/* shared chrome */
+.transport{display:flex;align-items:center;gap:8px;padding:4px 8px;background:#1f1e26;border-bottom:1px solid #333;white-space:nowrap}
+.tc{font:600 15px ui-monospace,monospace;color:#fff;min-width:90px}
+.pv{position:relative;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.pv canvas{max-width:100%;max-height:100%;aspect-ratio:16/9;background:#000}
+.insp{padding:8px;overflow:auto}
+.insp h4{margin:0 0 6px;font-size:13px}
+.insp label{display:flex;justify-content:space-between;align-items:center;margin:4px 0;gap:8px}
+.insp .row{margin-top:8px;display:flex;gap:6px}
+
+/* variant A */
+.vA{display:grid;grid-template-rows:42vh auto 1fr;height:100vh}
+.vA .top{display:grid;grid-template-columns:1fr 290px;min-height:0;border-bottom:1px solid #333}
+.vA .top .insp{border-left:1px solid #333;background:#1b1a21}
+
+/* variant B */
+.vB{display:flex;flex-direction:column;height:100vh}
+.vB .tl{flex:1}
+.vB .pip{position:fixed;right:14px;bottom:64px;width:400px;height:225px;z-index:40;border:1px solid #555;box-shadow:0 6px 24px #000a;border-radius:6px;overflow:hidden}
+.vB .pip.big{width:768px;height:432px}
+.vB .pop{position:absolute;z-index:45;background:#23222b;border:1px solid #4a4955;border-radius:6px;box-shadow:0 6px 20px #000b;width:250px;display:none}
+.bhead{display:flex;flex-direction:column;gap:3px;padding-top:4px}
+.bhead b{font-size:13px;color:#fff}
+.bhead small{color:#888;line-height:1.5}
+
+/* variant C */
+.vC{display:grid;grid-template-columns:170px 1fr 270px;height:100vh}
+.vC .pal{border-right:1px solid #333;overflow:auto;padding:6px;background:#1b1a21}
+.vC .pal h5{margin:10px 0 4px;color:#999;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.vC .chip{display:inline-block;margin:2px;padding:3px 7px;border-radius:10px;background:#2c2b35;border:1px solid #444;cursor:grab}
+.vC .center{display:grid;grid-template-rows:40vh auto 46px 1fr;min-width:0;min-height:0}
+.vC .ov{width:100%;height:46px;display:block;cursor:pointer;border-bottom:1px solid #333;border-top:1px solid #333}
+.vC .insp{border-left:1px solid #333;background:#1b1a21}
+.subs{display:flex;flex-direction:column;font-size:10px;float:right;text-align:right}
+.subs i{font-style:normal;display:flex;align-items:center;justify-content:flex-end}
+
+/* prototype chrome (not part of the design being judged) */
+#switcher{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:100;display:flex;align-items:center;gap:10px;background:#f4f1ea;color:#111;padding:6px 12px;border-radius:999px;box-shadow:0 4px 18px #000c;font-weight:600}
+#switcher button{background:#111;color:#fff;border:none;border-radius:999px;padding:3px 10px}
+#switcher .seg2 button{background:#ddd;color:#111;border-radius:4px;padding:2px 6px;margin-left:2px}
+#switcher .seg2 button.on{background:#111;color:#fff}
+#switcher .tag{background:#ff4d5e;color:#fff;border-radius:4px;padding:1px 6px;font-size:10px}
+#state{position:fixed;left:8px;bottom:8px;z-index:99;background:#0d0d10ee;border:1px solid #444;border-radius:6px;max-width:420px}
+#state summary{cursor:pointer;padding:4px 8px;color:#9c9}
+#state pre{margin:0;padding:6px 8px;max-height:45vh;overflow:auto;font-size:10.5px;color:#cfc}
+#help{position:fixed;inset:0;background:#000a;z-index:200;display:none;align-items:center;justify-content:center}
+#help .box{background:#1f1e26;border:1px solid #555;border-radius:8px;padding:16px 22px;max-height:85vh;overflow:auto}
+#help table{border-collapse:collapse}#help td{padding:3px 10px;border-bottom:1px solid #2c2b33}
+#menu{position:fixed;z-index:150;background:#23222b;border:1px solid #4a4955;border-radius:5px;display:none;min-width:190px;padding:3px 0;box-shadow:0 6px 20px #000b}
+#menu div{padding:4px 12px;cursor:pointer}#menu div:hover{background:#3a3944}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="switcher"></div>
+<details id="state"><summary>State (prototype)</summary><pre></pre></details>
+<div id="help"><div class="box"></div></div>
+<div id="menu"></div>
+<script>
+// ===================== constants and fake data =====================
+const FPS = 30, DUR = 20 * 60 * FPS;
+const $ = (s, r = document) => r.querySelector(s);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = f => { f = Math.max(0, Math.round(f)); const m = Math.floor(f / 1800), s = Math.floor(f / 30) % 60, ff = f % 30; return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}:${String(ff).padStart(2, '0')}`; };
+let seed = 11; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const pick = arr => arr[Math.floor(rnd() * arr.length)];
+
+const AVATARS = [
+  { id: 'a1', name: 'Nur', color: '#e0a43c', skin: '#f1d3b3', hair: '#2b1d14', poses: ['Sitting', 'Standing', 'Leaning'] },
+  { id: 'a2', name: 'Nurani', color: '#4fb3c9', skin: '#e9c29d', hair: '#4a2a1a', poses: ['Sitting', 'Standing'] },
+];
+const av = id => AVATARS.find(a => a.id === id);
+const MOTIONS = ['nod', 'tilt', 'wink', 'greet', 'shake', 'laugh'];
+const EXPRS = ['smile', 'shy', 'surprised', 'sad', 'smug'];
+const BGS = { 'Studio': '#2d3a4a', 'Night city': '#1d1b33', 'Cafe': '#4a3a2d' };
+const OVLS = ['logo.png', 'tweet.png', 'chart.png', 'b-roll.mp4', 'lower-third.png'];
+const OPEN = { X: 0, A: 0, B: .25, C: .45, D: .9, E: .6, F: .35, G: .2, H: .5 };
+const SHAPE_COL = { X: '#2a2a2a', A: '#666', B: '#7a6cd9', C: '#4a9be0', D: '#e05a4a', E: '#e0a43c', F: '#5ac47a', G: '#c45ab0', H: '#c8c85a' };
+const RANGE = { expr: 1, mute: 1, bg: 1, ovl: 1 };
+const TYPE_NAME = { motion: 'Motion', expr: 'Expression range', pose: 'Pose switch', mute: 'Mute-mouth range', bg: 'Background clip', ovl: 'Overlay' };
+const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+
+// talking turns per speaker
+const TALK = { a1: [], a2: [] };
+{ let t = 60, who = 0;
+  while (t < DUR - 120) {
+    const s = t, e = Math.min(DUR - 30, t + ri(3 * FPS, 25 * FPS));
+    TALK[AVATARS[who].id].push([s, e]);
+    if (rnd() < .35) { const o = AVATARS[1 - who].id, bs = ri(s, Math.max(s, e - 45)); TALK[o].push([bs, bs + ri(12, 40)]); }
+    t = e + ri(4, 30); who = rnd() < .8 ? 1 - who : who;
+  }
+  for (const k in TALK) TALK[k].sort((a, b) => a[0] - b[0]);
+}
+// waveform amplitude per frame, with mic bleed from the other speaker
+const WAVE = {};
+for (const a of AVATARS) {
+  const w = new Float32Array(DUR);
+  for (let f = 0; f < DUR; f++) w[f] = .02 + rnd() * .03;
+  for (const [s, e] of TALK[a.id]) { let env = .5; for (let f = s; f < e; f++) { env = clamp(env + (rnd() - .5) * .25, .25, 1); w[f] = env * (.45 + .55 * Math.abs(Math.sin(f * .7 + rnd()))); } }
+  WAVE[a.id] = w;
+}
+for (const a of AVATARS) for (const o of AVATARS) if (o !== a) for (const [s, e] of TALK[o.id]) for (let f = s; f < e; f++) WAVE[a.id][f] = Math.max(WAVE[a.id][f], WAVE[o.id][f] * .14);
+// Rhubarb-like cues (with a few spurious bleed cues during the other person's speech)
+const LIPS = {};
+for (const a of AVATARS) {
+  const cues = []; let f = 0;
+  const spans = TALK[a.id].map(x => [...x, 0]);
+  for (const o of AVATARS) if (o !== a) for (const [s, e] of TALK[o.id]) if (rnd() < .15) { const bs = ri(s, Math.max(s, e - 20)); spans.push([bs, bs + ri(6, 18), 1]); }
+  spans.sort((x, y) => x[0] - y[0]);
+  for (const [s, e, bleed] of spans) {
+    if (s < f) continue;
+    if (s > f) cues.push({ s: f, e: s, sh: 'X' });
+    let g = s; while (g < e) { const len = Math.min(e - g, ri(3, 9)); cues.push({ s: g, e: g + len, sh: bleed ? pick('BCB') : pick('ABCDDEEFGH') }); g += len; }
+    f = e;
+  }
+  cues.push({ s: f, e: DUR, sh: 'X' });
+  LIPS[a.id] = cues;
+}
+const cueIdx = (cues, f) => { let lo = 0, hi = cues.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cues[m].s <= f) lo = m; else hi = m - 1; } return lo; };
+
+// ===================== Episode items (the editable part) =====================
+let ep = { items: [] }, nextId = 1;
+const add = o => { o.id = 'i' + (nextId++); ep.items.push(o); return o; };
+for (const a of AVATARS) {
+  for (let k = 0; k < 45; k++) { const [s, e] = pick(TALK[a.id]); add({ type: 'motion', avatar: a.id, at: ri(s, e), kind: pick(['nod', 'nod', 'nod', 'tilt', 'shake', 'laugh', 'wink', 'greet']) }); }
+  let t = ri(300, 900);
+  while (t < DUR - 600) { const len = ri(60, 360); add({ type: 'expr', avatar: a.id, start: t, end: t + len, kind: pick(EXPRS), fade: 8 }); t += len + ri(900, 4500); }
+  const sw = [ri(4000, 9000), ri(12000, 20000), ri(24000, 32000)];
+  sw.forEach((at, k) => add({ type: 'pose', avatar: a.id, at, pose: a.poses[(k + 1) % a.poses.length], trans: k % 2 ? 'cut' : 'fade', fade: 15 }));
+  for (let k = 0; k < 3; k++) { const s = ri(1000, DUR - 1000); add({ type: 'mute', avatar: a.id, start: s, end: s + ri(30, 70) }); }
+}
+add({ type: 'bg', start: 0, end: DUR / 2, src: 'Studio' });
+add({ type: 'bg', start: DUR / 2, end: DUR, src: 'Night city' });
+for (let k = 0; k < 7; k++) { const s = ri(600, DUR - 900); add({ type: 'ovl', start: s, end: s + ri(90, 300), src: pick(OVLS), mode: pick(['above', 'above', 'behind', 'cutaway']), box: { x: .6, y: .06, w: .34, h: .34 } }); }
+
+const byId = id => ep.items.find(i => i.id === id);
+const selItem = () => view.sel ? byId(view.sel) : null;
+const itemColor = it => it.avatar ? av(it.avatar).color : it.type === 'bg' ? (BGS[it.src] || '#556') : `hsl(${hue(it.src)},45%,50%)`;
+
+// ===================== view state, undo =====================
+const params = new URLSearchParams(location.search);
+const view = { variant: (params.get('variant') || 'A').toUpperCase(), ppf: 1, scroll: 0, play: 900, rate: 0, sel: null, inM: null, outM: null, target: 'a1', lips: params.get('lips') || 'blocks', lastMotion: 'nod', lastAction: '', dragging: false };
+let undo = [], redo = [];
+const snap = () => JSON.stringify(ep.items);
+function commit(pre, what) { undo.push(pre); if (undo.length > 200) undo.shift(); redo = []; view.lastAction = what; renderAll(); }
+function doUndo() { if (!undo.length) return; redo.push(snap()); ep.items = JSON.parse(undo.pop()); if (!selItem()) view.sel = null; view.lastAction = 'undo'; renderAll(); }
+function doRedo() { if (!redo.length) return; undo.push(snap()); ep.items = JSON.parse(redo.pop()); if (!selItem()) view.sel = null; view.lastAction = 'redo'; renderAll(); }
+
+// ===================== domain helpers =====================
+const switchesOf = a => ep.items.filter(i => i.type === 'pose' && i.avatar === a).sort((x, y) => x.at - y.at);
+function poseAt(a, f) {
+  const sw = switchesOf(a); let cur = av(a).poses[0], prev = null, t = 1;
+  for (let k = 0; k < sw.length; k++) {
+    const s = sw[k]; if (s.at > f) break;
+    const before = cur; cur = s.pose; prev = null; t = 1;
+    if (s.trans === 'fade') { const nx = sw[k + 1]; const end = Math.min(s.at + s.fade, nx ? nx.at : Infinity); if (f < end) { const x = (f - s.at) / (end - s.at); t = x * x * (3 - 2 * x); prev = before; } }
+  }
+  return { cur, prev, t };
+}
+const nextPose = (a, f) => { const p = av(a).poses, c = poseAt(a, f).cur; return p[(p.indexOf(c) + 1) % p.length]; };
+function exprAt(a, f) { for (const i of ep.items) if (i.type === 'expr' && i.avatar === a && f >= i.start && f < i.end) { const fd = Math.max(1, i.fade); return { kind: i.kind, v: Math.min(1, (f - i.start) / fd, (i.end - f) / fd) }; } return null; }
+function motionAt(a, f) { for (const i of ep.items) if (i.type === 'motion' && i.avatar === a && f >= i.at && f < i.at + (i.kind === 'greet' ? 40 : 24)) return { kind: i.kind, p: (f - i.at) / (i.kind === 'greet' ? 40 : 24) }; return null; }
+const muted = (a, f) => ep.items.some(i => i.type === 'mute' && i.avatar === a && f >= i.start && f < i.end);
+const talking = (a, f) => WAVE[a][f] > .25;
+function newItem(kind, avatar, s, e, extra = {}) {
+  const base = { motion: { at: s, kind: view.lastMotion }, pose: { at: s, pose: nextPose(avatar, s), trans: 'fade', fade: 15 },
+    expr: { start: s, end: e, kind: 'smile', fade: 8 }, mute: { start: s, end: e }, bg: { start: s, end: e, src: 'Cafe' },
+    ovl: { start: s, end: e, src: 'logo.png', mode: 'above', box: { x: .6, y: .06, w: .34, h: .34 } } }[kind];
+  const o = { type: kind, ...base, ...extra }; if (avatar && kind !== 'bg' && kind !== 'ovl') o.avatar = avatar;
+  return add(o);
+}
+function edges(except) { const out = []; for (const i of ep.items) { if (i === except) continue; if ('at' in i) out.push(i.at); else out.push(i.start, i.end); } return out; }
+
+// ===================== timeline component (shared) =====================
+let timelines = [], previews = [], frameHooks = [];
+class Timeline {
+  constructor(host, rows, o = {}) {
+    this.host = host; this.rows = rows; this.hw = o.headerW ?? 150; this.layers = [];
+    host.classList.add('tl');
+    host.innerHTML = `<div class="tl-top"><div class="tl-corner" style="width:${this.hw}px">${o.corner || ''}</div><canvas class="tl-ruler"></canvas></div><div class="tl-body"></div><div class="tl-ph"></div><div class="tl-snap"></div>`;
+    this.ruler = $('.tl-ruler', host); this.body = $('.tl-body', host); this.ph = $('.tl-ph', host); this.snapEl = $('.tl-snap', host);
+    for (const r of rows) {
+      const row = document.createElement('div'); row.className = 'tl-row ' + (r.cls || ''); row.style.height = r.h + 'px';
+      row.innerHTML = `<div class="tl-head" style="width:${this.hw}px">${r.head}</div><div class="tl-track"></div>`;
+      if (r.onHead) row.firstChild.onclick = r.onHead;
+      const track = row.lastChild;
+      for (const L of r.layers || []) {
+        const el = document.createElement(L.canvas ? 'canvas' : 'div');
+        el.className = 'lay k-' + L.kind + (L.pass ? ' pass' : ''); el.style.top = (L.top ?? 0) + 'px'; el.style.height = (L.h ?? r.h - 1) + 'px';
+        if (L.z) el.style.zIndex = L.z;
+        L.el = el; L.hpx = L.h ?? r.h - 1; track.appendChild(el); this.layers.push(L);
+        el.addEventListener('pointerdown', e => this.down(e, L));
+        el.addEventListener('dblclick', e => this.dbl(e, L));
+        el.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('application/x-puff')) e.preventDefault(); });
+        el.addEventListener('drop', e => this.drop(e, L));
+      }
+      track.addEventListener('contextmenu', e => { e.preventDefault(); const L = this.layerAt(r, e); openMenu(e, this, r, L); });
+      this.body.appendChild(row);
+    }
+    this.ruler.addEventListener('pointerdown', e => this.scrub(e));
+    host.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (e.ctrlKey) { const f = this.xToFrame(e.clientX); zoomAt(f, e.deltaY < 0 ? 1.25 : 0.8, e.clientX - this.left()); }
+      else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.shiftKey) { setScroll(view.scroll + (e.deltaX || e.deltaY) / view.ppf); }
+    }, { passive: false });
+  }
+  layerAt(r, e) { const t = e.target.closest('.lay'); return r.layers.find(L => L.el === t) || r.layers.find(L => !L.canvas) || r.layers[0]; }
+  left() { return this.body.getBoundingClientRect().left + this.hw; }
+  xToFrame(cx) { return view.scroll + (cx - this.left()) / view.ppf; }
+  get W() { return Math.max(100, this.body.clientWidth - this.hw); }
+  scrub(e) {
+    view.rate = 0; const set = ev => { view.play = clamp(Math.round(this.xToFrame(ev.clientX)), 0, DUR - 1); renderLight(); };
+    set(e); const up = () => { removeEventListener('pointermove', set); removeEventListener('pointerup', up); renderAll(); };
+    addEventListener('pointermove', set); addEventListener('pointerup', up);
+  }
+  snapTry(f, cand, ev) { if (ev && ev.altKey) return { hit: false, f }; const thr = 8 / view.ppf; let best = null; for (const c of cand) { const d = Math.abs(c - f); if (d <= thr && (!best || d < best.dist)) best = { hit: true, f: c, dist: d }; } return best || { hit: false, f }; }
+  showSnap(f) { if (f == null) { this.snapEl.style.display = 'none'; return; } this.snapEl.style.display = 'block'; this.snapEl.style.transform = `translateX(${this.hw + (f - view.scroll) * view.ppf}px)`; }
+  snapF(f, cand, ev) { const r = this.snapTry(f, cand, ev); this.showSnap(r.hit ? r.f : null); return r.f; }
+  cands(it) { return [view.play, view.inM, view.outM, ...edges(it)].filter(x => x != null).map(Math.round); }
+  down(e, L) {
+    if (e.button !== 0) return;
+    closeMenu();
+    if (L.canvas) { this.scrub(e); return; }
+    const itEl = e.target.closest('.it');
+    if (itEl) { const it = byId(itEl.dataset.id); view.sel = it.id; this.drag(e, it, e.target.dataset.edge || 'move'); renderAll(); return; }
+    if (RANGE[L.kind]) {
+      const pre = snap(), cand = this.cands(null), sx = e.clientX, f0 = this.snapF(Math.round(this.xToFrame(e.clientX)), cand, e); let it = null;
+      const move = ev => {
+        const f = this.snapF(Math.round(this.xToFrame(ev.clientX)), cand, ev);
+        if (!it && Math.abs(ev.clientX - sx) > 4) { it = newItem(L.kind, L.avatar, f0, f0 + 1); view.sel = it.id; view.dragging = true; }
+        if (it) { it.start = clamp(Math.min(f0, f), 0, DUR - 1); it.end = clamp(Math.max(f0, f), it.start + 1, DUR); renderAll(); }
+      };
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); this.showSnap(null); view.dragging = false; if (it) commit(pre, 'create ' + L.kind); else { view.sel = null; renderAll(); } };
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
+    } else { view.sel = null; renderAll(); }
+  }
+  drag(e, it, mode) {
+    const pre = snap(), x0 = e.clientX, o = { ...it }, cand = this.cands(it); let moved = false;
+    const move = ev => {
+      const d = Math.round((ev.clientX - x0) / view.ppf); if (d) { moved = true; view.dragging = true; }
+      if ('at' in it) it.at = clamp(this.snapF(o.at + d, cand, ev), 0, DUR - 1);
+      else if (mode === 'move') {
+        const len = o.end - o.start; let s = o.start + d; const ss = this.snapTry(s, cand, ev), se = this.snapTry(s + len, cand, ev);
+        if (ss.hit && (!se.hit || ss.dist <= se.dist)) { s = ss.f; this.showSnap(s); } else if (se.hit) { s = se.f - len; this.showSnap(se.f); } else this.showSnap(null);
+        s = clamp(s, 0, DUR - len); it.start = s; it.end = s + len;
+      } else if (mode === 'l') it.start = clamp(this.snapF(o.start + d, cand, ev), 0, it.end - 1);
+      else it.end = clamp(this.snapF(o.end + d, cand, ev), it.start + 1, DUR);
+      renderAll();
+    };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); this.showSnap(null); view.dragging = false; if (moved) commit(pre, (mode === 'move' ? 'move ' : 'resize ') + it.type); else renderAll(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  }
+  dbl(e, L) {
+    if (L.canvas || e.target.closest('.it')) return;
+    const f = Math.round(this.xToFrame(e.clientX)), pre = snap();
+    const it = RANGE[L.kind] ? newItem(L.kind, L.avatar, f, Math.min(DUR, f + 60)) : newItem(L.kind, L.avatar, f);
+    view.sel = it.id; commit(pre, 'add ' + L.kind);
+  }
+  drop(e, L) {
+    const p = JSON.parse(e.dataTransfer.getData('application/x-puff') || 'null'); if (!p) return; e.preventDefault();
+    if (p.type !== L.kind) { flash(`Drop a ${TYPE_NAME[p.type]} on its own lane`); return; }
+    if (p.type === 'pose' && p.avatar !== L.avatar) { flash(`${p.pose} is a Pose of ${av(p.avatar).name}`); return; }
+    const f = Math.round(this.xToFrame(e.clientX)), pre = snap(), extra = { ...p }; delete extra.type; delete extra.avatar;
+    const it = RANGE[L.kind] ? newItem(L.kind, L.avatar, f, Math.min(DUR, f + 90), extra) : newItem(L.kind, L.avatar, f, 0, extra);
+    if (it.type === 'motion') view.lastMotion = it.kind;
+    view.sel = it.id; commit(pre, 'drop ' + L.kind);
+  }
+  render() {
+    const W = this.W; this.drawRuler(W);
+    for (const L of this.layers) {
+      if (L.canvas) { const c = L.el, dpr = devicePixelRatio || 1; c.width = W * dpr; c.height = L.hpx * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); (L.kind === 'wave' ? drawWave : drawLips)(g, W, L.hpx, L.avatar); }
+      else L.el.innerHTML = itemsHTML(L, W);
+    }
+    this.frame();
+  }
+  frame() { const x = (view.play - view.scroll) * view.ppf; this.ph.style.display = x < 0 || x > this.W ? 'none' : 'block'; this.ph.style.transform = `translateX(${this.hw + x}px)`; }
+  drawRuler(W) {
+    const c = this.ruler, dpr = devicePixelRatio || 1; c.width = W * dpr; c.height = 24 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr);
+    g.fillStyle = '#1f1e26'; g.fillRect(0, 0, W, 24);
+    const X = f => (f - view.scroll) * view.ppf;
+    if (view.inM != null || view.outM != null) { const a = view.inM ?? 0, b = view.outM ?? DUR; g.fillStyle = '#4a7cff44'; g.fillRect(X(a), 0, X(b) - X(a), 24); g.fillStyle = '#4a7cff'; g.fillRect(X(a), 18, X(b) - X(a), 4); }
+    const steps = [1, 5, 15, 30, 60, 150, 300, 600, 1800, 3600, 9000, 18000]; const step = steps.find(s => s * view.ppf >= 70) || 18000;
+    const minor = steps[Math.max(0, steps.indexOf(step) - 1)];
+    g.strokeStyle = '#555'; g.fillStyle = '#aaa'; g.font = '10px ui-monospace,monospace'; g.beginPath();
+    const f1 = view.scroll + W / view.ppf;
+    for (let f = Math.floor(view.scroll / minor) * minor; f <= f1; f += minor) { const x = Math.round(X(f)) + .5; const major = f % step === 0; g.moveTo(x, major ? 8 : 16); g.lineTo(x, 24); if (major) g.fillText(step < 30 ? fmt(f) : fmt(f).slice(0, 5), x + 3, 10); }
+    g.stroke();
+  }
+}
+
+function itemsHTML(L, W) {
+  const X = f => (f - view.scroll) * view.ppf, f0 = view.scroll - 20, f1 = view.scroll + W / view.ppf + 20; let h = '';
+  if (L.kind === 'pose') {
+    const a = av(L.avatar), sw = switchesOf(L.avatar); let cur = a.poses[0], from = 0;
+    const seg = (s, e, p, fadeIn) => { if (e < f0 || s > f1) return; const col = `hsla(${(a.poses.indexOf(p) * 110 + hue(a.id)) % 360},45%,45%,.28)`; const fw = fadeIn ? fadeIn * view.ppf : 0;
+      h += `<div class="seg" style="left:${X(s)}px;width:${X(e) - X(s)}px;background:${fw ? `linear-gradient(90deg,transparent,${col} ${fw}px)` : col};padding-left:${Math.max(14, -X(s) + 8)}px">${L.pass ? '' : p}</div>`; };
+    let fadeIn = 0;
+    for (const s of sw) { seg(from, s.at, cur, fadeIn); cur = s.pose; from = s.at; fadeIn = s.trans === 'fade' ? s.fade : 0; }
+    seg(from, DUR, cur, fadeIn);
+    for (const s of sw) if (s.at >= f0 && s.at <= f1) h += `<div class="it ps ${view.sel === s.id ? 'sel' : ''}" data-id="${s.id}" style="left:${X(s.at)}px"><span class="lb">→ ${s.pose}${s.trans === 'fade' ? ` ⤳${s.fade}f` : ' cut'}</span></div>`;
+    return h;
+  }
+  for (const it of ep.items) {
+    if (it.type !== L.kind || (L.avatar && it.avatar && it.avatar !== L.avatar)) continue;
+    const sel = view.sel === it.id ? 'sel' : '';
+    if ('at' in it) { if (it.at < f0 || it.at > f1) continue; h += `<div class="it mk ${sel}" data-id="${it.id}" style="left:${X(it.at)}px;--c:${itemColor(it)}"><b></b><span class="lb">${view.ppf > .35 ? it.kind : ''}</span></div>`; continue; }
+    if (it.end < f0 || it.start > f1) continue;
+    const w = Math.max(2, (it.end - it.start) * view.ppf), lbl = it.type === 'expr' ? it.kind : it.type === 'mute' ? 'mute' : it.type === 'ovl' ? `${it.src} · ${it.mode}` : it.src;
+    const fade = it.type === 'expr' ? `<span class="fl" style="width:${it.fade * view.ppf}px"></span><span class="fr" style="width:${it.fade * view.ppf}px"></span>` : '';
+    h += `<div class="it rg k-${it.type} ${sel}" data-id="${it.id}" style="left:${X(it.start)}px;width:${w}px;--c:${itemColor(it)}">${fade}<span class="lb" style="left:${Math.max(4, -X(it.start) + 4)}px">${w > 30 ? lbl : ''}</span><i class="h" data-edge="l"></i><i class="h" data-edge="r"></i></div>`;
+  }
+  return h;
+}
+function drawWave(g, W, H, a) {
+  const w = WAVE[a], col = av(a).color; g.fillStyle = col + 'cc'; const mid = H / 2;
+  for (let px = 0; px < W; px++) {
+    const fa = Math.floor(view.scroll + px / view.ppf), fb = Math.max(fa + 1, Math.floor(view.scroll + (px + 1) / view.ppf)); if (fa >= DUR) break;
+    let m = 0; for (let f = Math.max(0, fa); f < Math.min(DUR, fb); f++) if (w[f] > m) m = w[f];
+    const hh = m * (H - 4) / 2; g.fillRect(px, mid - hh, 1, hh * 2 || 1);
+  }
+}
+function drawLips(g, W, H, a) {
+  const cues = LIPS[a], f1 = view.scroll + W / view.ppf, X = f => (f - view.scroll) * view.ppf;
+  g.fillStyle = '#141318'; g.fillRect(0, 0, W, H);
+  if (view.lips === 'curve') { g.strokeStyle = av(a).color; g.lineWidth = 1.2; g.beginPath(); }
+  for (let i = cueIdx(cues, view.scroll); i < cues.length && cues[i].s < f1; i++) {
+    const q = cues[i], x0 = X(q.s), x1 = X(q.e), o = OPEN[q.sh];
+    if (view.lips === 'blocks') { if (q.sh !== 'X') { g.fillStyle = SHAPE_COL[q.sh]; g.fillRect(x0, 2, Math.max(1, x1 - x0 - .5), H - 4); if (x1 - x0 > 11 && H > 12) { g.fillStyle = '#000'; g.font = 'bold 10px sans-serif'; g.fillText(q.sh, x0 + 2, H / 2 + 4); } } }
+    else if (view.lips === 'strip') { if (o) { g.fillStyle = `rgba(255,140,120,${o})`; g.fillRect(x0, 0, Math.max(1, x1 - x0), H); } }
+    else { const y = H - 2 - o * (H - 4); if (i === cueIdx(cues, view.scroll)) g.moveTo(x0, y); g.lineTo(x0, y); g.lineTo(x1, y); }
+  }
+  if (view.lips === 'curve') g.stroke();
+  g.fillStyle = '#000b'; for (const m of ep.items) if (m.type === 'mute' && m.avatar === a && m.end > view.scroll && m.start < f1) g.fillRect(X(m.start), 0, (m.end - m.start) * view.ppf, H);
+}
+
+// zoom / scroll
+const mainW = () => timelines[0] ? timelines[0].W : 1000;
+const minPpf = () => mainW() / DUR;
+function setScroll(s) { view.scroll = clamp(s, 0, Math.max(0, DUR - mainW() / view.ppf)); renderAll(); }
+function zoomAt(f, factor, anchorX) { view.ppf = clamp(view.ppf * factor, minPpf(), 24); setScroll(f - anchorX / view.ppf); }
+function zoomPlayhead(factor) { const ax = clamp((view.play - view.scroll) * view.ppf, 0, mainW()); zoomAt(view.play, factor, ax); }
+function fit() { view.ppf = minPpf(); setScroll(0); }
+
+// ===================== preview (shared) =====================
+const PW = 960, PH = 540;
+function mountPreview(host) {
+  const c = document.createElement('canvas'); c.width = PW; c.height = PH; host.appendChild(c); previews.push(c);
+  c.addEventListener('pointerdown', e => {
+    const it = selItem(); if (!it || it.type !== 'ovl' || it.mode === 'cutaway') return;
+    const r = c.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height, b = it.box;
+    const corner = Math.abs(px - (b.x + b.w)) < .03 && Math.abs(py - (b.y + b.h)) < .05, inside = px > b.x && px < b.x + b.w && py > b.y && py < b.y + b.h;
+    if (!corner && !inside) return;
+    const pre = snap(), o = { ...b }; let moved = false;
+    const move = ev => { const dx = (ev.clientX - e.clientX) / r.width, dy = (ev.clientY - e.clientY) / r.height; moved = true;
+      if (corner) { b.w = clamp(o.w + dx, .05, 1); b.h = clamp(o.h + dy, .05, 1); } else { b.x = clamp(o.x + dx, -.2, 1); b.y = clamp(o.y + dy, -.2, 1); } renderLight(); };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); if (moved) commit(pre, 'move overlay box'); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  });
+  return c;
+}
+function drawPreview(c) {
+  const g = c.getContext('2d'), f = Math.floor(view.play);
+  const bg = ep.items.find(i => i.type === 'bg' && f >= i.start && f < i.end);
+  g.fillStyle = bg ? BGS[bg.src] || '#333' : '#000'; g.fillRect(0, 0, PW, PH);
+  if (bg) { g.fillStyle = '#ffffff10'; for (let k = 0; k < 6; k++) g.fillRect(80 + k * 150, 60, 90, 220); g.fillStyle = '#00000040'; g.fillRect(0, PH - 70, PW, 70); }
+  const ovs = ep.items.filter(i => i.type === 'ovl' && f >= i.start && f < i.end);
+  const drawOv = o => { const full = o.mode === 'cutaway', b = full ? { x: 0, y: 0, w: 1, h: 1 } : o.box; g.fillStyle = `hsl(${hue(o.src)},40%,${full ? 30 : 45}%)`; g.fillRect(b.x * PW, b.y * PH, b.w * PW, b.h * PH);
+    g.fillStyle = '#fff'; g.font = `${full ? 34 : 18}px sans-serif`; g.fillText(`${o.src} (${o.mode})`, b.x * PW + 12, b.y * PH + (full ? 60 : 28));
+    if (view.sel === o.id && !full) { g.setLineDash([6, 4]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(b.x * PW, b.y * PH, b.w * PW, b.h * PH); g.setLineDash([]); g.fillStyle = '#fff'; g.fillRect((b.x + b.w) * PW - 7, (b.y + b.h) * PH - 7, 14, 14); } };
+  ovs.filter(o => o.mode === 'behind').forEach(drawOv);
+  const talker = AVATARS.find(a => talking(a.id, f));
+  AVATARS.forEach((a, k) => {
+    const x = PW * (k ? .7 : .3), ps = poseAt(a.id, f), ex = exprAt(a.id, f), mo = motionAt(a.id, f);
+    const cue = LIPS[a.id][cueIdx(LIPS[a.id], f)], mouth = muted(a.id, f) ? 0 : OPEN[cue.sh];
+    const eyeDx = talker && talker !== a && !talking(a.id, f) ? (k ? -7 : 7) : 0;
+    const st = { mouth, ex, mo, eyeDx, cue: cue.sh };
+    if (ps.prev) drawAvatar(g, x, PH - 20, a, ps.prev, st, 1 - ps.t);
+    drawAvatar(g, x, PH - 20, a, ps.cur, st, ps.prev ? ps.t : 1);
+  });
+  ovs.filter(o => o.mode === 'above').forEach(drawOv);
+  ovs.filter(o => o.mode === 'cutaway').forEach(drawOv);
+  g.fillStyle = '#000a'; g.fillRect(8, 8, 120, 24); g.fillStyle = '#fff'; g.font = '15px ui-monospace,monospace'; g.fillText(fmt(f), 16, 26);
+}
+function drawAvatar(g, x, base, a, pose, st, alpha) {
+  g.save(); g.globalAlpha = alpha; g.translate(x, base);
+  const mo = st.mo, p = mo ? mo.p : 0, wave = Math.sin(p * Math.PI * 2);
+  if (mo && mo.kind === 'shake') g.translate(wave * 10, 0);
+  if (mo && mo.kind === 'laugh') g.translate(0, -Math.abs(Math.sin(p * Math.PI * 4)) * 10);
+  if (pose === 'Leaning') g.rotate(-.12);
+  const standing = pose === 'Standing', bh = standing ? 250 : 160;
+  if (!standing) { g.fillStyle = '#2a2530'; g.fillRect(-100, -80, 200, 80); g.fillRect(-100, -200, 26, 200); }
+  g.fillStyle = a.color; g.beginPath(); g.roundRect(-75, -bh, 150, bh, [50, 50, 10, 10]); g.fill();
+  if (mo && mo.kind === 'greet') { g.strokeStyle = a.color; g.lineWidth = 22; g.lineCap = 'round'; g.beginPath(); g.moveTo(60, -bh + 40); g.lineTo(110 + wave * 15, -bh - 50); g.stroke(); }
+  g.translate(0, -bh - 62);
+  if (mo && mo.kind === 'nod') g.translate(0, Math.sin(p * Math.PI) * 14);
+  if (mo && mo.kind === 'tilt') g.rotate(Math.sin(p * Math.PI) * .25);
+  g.fillStyle = a.skin; g.beginPath(); g.arc(0, 0, 64, 0, Math.PI * 2); g.fill();
+  g.fillStyle = a.hair; g.beginPath(); g.arc(0, -8, 66, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+  const ex = st.ex;
+  if (ex && (ex.kind === 'shy' || ex.kind === 'smile')) { g.fillStyle = `rgba(255,110,130,${.55 * ex.v})`; g.beginPath(); g.arc(-34, 18, 12, 0, 7); g.arc(34, 18, 12, 0, 7); g.fill(); }
+  g.fillStyle = '#1b1b1b';
+  const eyeY = ex && ex.kind === 'surprised' ? -12 : -6, er = ex && ex.kind === 'surprised' ? 8 * (1 + ex.v * .4) : 7;
+  for (const s of [-1, 1]) {
+    const closed = (mo && mo.kind === 'wink' && s === 1 && Math.sin(p * Math.PI) > .3) || (ex && ex.kind === 'shy' && ex.v > .5);
+    if (closed) g.fillRect(s * 24 - 8 + st.eyeDx, eyeY, 16, 3); else { g.beginPath(); g.arc(s * 24 + st.eyeDx, eyeY, er, 0, 7); g.fill(); }
+  }
+  g.fillStyle = '#7a2633'; g.beginPath(); g.ellipse(0, 30, 16 + (ex && ex.kind === 'smile' ? 6 * ex.v : 0), 2 + 16 * st.mouth, 0, 0, 7); g.fill();
+  if (ex && ex.kind === 'smile' && st.mouth < .2) { g.strokeStyle = '#7a2633'; g.lineWidth = 4; g.beginPath(); g.arc(0, 18, 20, .2 * Math.PI, .8 * Math.PI); g.stroke(); }
+  g.restore();
+  if (alpha > .5) { g.save(); g.fillStyle = '#fff9'; g.font = '13px sans-serif'; g.fillText(`${a.name} · ${pose}${st.ex ? ' · ' + st.ex.kind : ''} · ${st.cue}`, x - 70, base + 14); g.restore(); }
+}
+
+// ===================== shared chrome =====================
+function transportHTML(extra = '') {
+  return `<button data-act="play">▶︎/❚❚</button><span class="tc">00:00:00</span><span class="rate muted"></span>
+    <span class="muted">target:</span> <b class="tgt"></b>
+    <span class="io muted"></span>
+    <span style="flex:1"></span>${extra}
+    <button data-act="zout">−</button><button data-act="fit">fit</button><button data-act="zin">+</button>
+    <button data-act="undo">↶</button><button data-act="redo">↷</button>`;
+}
+function wireTransport(el) {
+  el.addEventListener('click', e => { const a = e.target.dataset.act; if (!a) return;
+    ({ play: () => { view.rate = view.rate ? 0 : 1; }, zin: () => zoomPlayhead(1.5), zout: () => zoomPlayhead(1 / 1.5), fit, undo: doUndo, redo: doRedo, pip: () => $('.pip').classList.toggle('big') })[a]?.(); renderAll(); });
+}
+function inspectorHTML() {
+  const it = selItem();
+  if (!it) return `<h4>Inspector</h4><div class="muted">Nothing selected.<br><br>Target Avatar for new items: <b style="color:${av(view.target).color}">${av(view.target).name}</b> (<kbd>Tab</kbd>)<br>Next Motion kind: <b>${view.lastMotion}</b> (<kbd>1</kbd>–<kbd>6</kbd>)<br><br>Press <kbd>?</kbd> for all shortcuts.</div>`;
+  const sel = (f, opts, v) => `<select data-f="${f}">${opts.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+  const num = (f, v, lab) => `<label>${lab}<span><input type="number" data-f="${f}" value="${v}"> <span class="muted">${fmt(v)}</span></span></label>`;
+  let h = `<h4><span class="dot" style="background:${itemColor(it)}"></span>${TYPE_NAME[it.type]}</h4>`;
+  if (it.avatar) h += `<label>Avatar ${sel('avatar', AVATARS.map(a => a.name), av(it.avatar).name)}</label>`;
+  if (it.type === 'motion') h += `<label>Motion ${sel('kind', MOTIONS, it.kind)}</label>` + num('at', it.at, 'At');
+  if (it.type === 'pose') h += `<label>Pose ${sel('pose', av(it.avatar).poses, it.pose)}</label><label>Transition ${sel('trans', ['cut', 'fade'], it.trans)}</label>` + (it.trans === 'fade' ? num('fade', it.fade, 'Crossfade frames') : '') + num('at', it.at, 'At');
+  if (it.type === 'expr') h += `<label>Expression ${sel('kind', EXPRS, it.kind)}</label>` + num('fade', it.fade, 'Blend frames');
+  if (it.type === 'bg') h += `<label>Image ${sel('src', Object.keys(BGS), it.src)}</label>`;
+  if (it.type === 'ovl') h += `<label>File ${sel('src', OVLS, it.src)}</label><label>Place ${sel('mode', ['above', 'behind', 'cutaway'], it.mode)}</label>` + (it.mode !== 'cutaway' ? `<div class="muted">Drag the box in the preview to move it; drag its corner to resize.</div>` : '');
+  if ('start' in it) h += num('start', it.start, 'In') + num('end', it.end, 'Out') + `<div class="muted">Length ${fmt(it.end - it.start)}</div>`;
+  h += `<div class="row"><button data-act="del">Delete</button>${'start' in it ? '<button data-act="split">Split at playhead</button>' : ''}<button data-act="go">Go to</button></div>`;
+  return h;
+}
+function wireInspector(el) {
+  el.addEventListener('change', e => { const f = e.target.dataset.f, it = selItem(); if (!f || !it) return; const pre = snap(); let v = e.target.value;
+    if (f === 'avatar') { it.avatar = AVATARS.find(a => a.name === v).id; if (it.type === 'pose' && !av(it.avatar).poses.includes(it.pose)) it.pose = av(it.avatar).poses[0]; }
+    else if (e.target.type === 'number') { v = Math.round(+v); if (f === 'end') v = Math.max(v, it.start + 1); if (f === 'start') v = Math.min(v, it.end - 1); it[f] = clamp(v, 0, DUR); }
+    else it[f] = v;
+    if (f === 'kind' && it.type === 'motion') view.lastMotion = v;
+    commit(pre, 'edit ' + f); });
+  el.addEventListener('click', e => { const a = e.target.dataset.act; if (a === 'del') delSel(); if (a === 'split') splitSel(); if (a === 'go') { const it = selItem(); view.play = it.at ?? it.start; follow(true); renderAll(); } });
+}
+function delSel() { const it = selItem(); if (!it) return; const pre = snap(); ep.items = ep.items.filter(i => i !== it); view.sel = null; commit(pre, 'delete ' + it.type); }
+function splitSel() { const it = selItem(); const f = Math.round(view.play); if (!it || !('start' in it) || f <= it.start || f >= it.end) { flash('Put the playhead inside the selected range to split it'); return; } const pre = snap(); const b = add({ ...JSON.parse(JSON.stringify(it)), start: f }); it.end = f; view.sel = b.id; commit(pre, 'split ' + it.type); }
+
+// context menu
+function openMenu(e, tl, row, L) {
+  const m = $('#menu'), f = Math.round(tl.xToFrame(e.clientX)), it = e.target.closest('.it') ? byId(e.target.closest('.it').dataset.id) : null;
+  const a = (L && L.avatar) || row.avatar; const opts = [];
+  if (it) { view.sel = it.id; opts.push(['Delete', delSel]); if ('start' in it) opts.push(['Split at playhead', splitSel]); }
+  const mk = (k, label) => opts.push([label, () => { const pre = snap(); const n = RANGE[k] ? newItem(k, a, f, Math.min(DUR, f + 60)) : newItem(k, a, f); view.sel = n.id; commit(pre, 'add ' + k); }]);
+  if (a) { mk('motion', `Add Motion (${view.lastMotion}) here`); mk('expr', 'Add Expression range here'); mk('pose', `Add Pose switch → ${nextPose(a, f)}`); mk('mute', 'Add Mute-mouth range here'); }
+  else { mk('ovl', 'Add Overlay here'); mk('bg', 'Add Background clip here'); }
+  opts.push(['Move playhead here', () => { view.play = f; renderAll(); }]);
+  m.innerHTML = opts.map((o, i) => `<div data-i="${i}">${o[0]}</div>`).join(''); m.style.display = 'block'; m.style.left = e.clientX + 'px'; m.style.top = Math.min(e.clientY, innerHeight - opts.length * 26 - 10) + 'px';
+  m.onclick = ev => { const i = ev.target.dataset.i; if (i != null) { closeMenu(); opts[i][1](); } };
+  renderAll();
+}
+const closeMenu = () => { $('#menu').style.display = 'none'; };
+addEventListener('pointerdown', e => { if (!e.target.closest('#menu')) closeMenu(); });
+let flashT; function flash(msg) { view.lastAction = '⚠ ' + msg; const s = $('#switcher .msg'); if (s) { s.textContent = msg; clearTimeout(flashT); flashT = setTimeout(() => s.textContent = '', 2500); } }
+
+// ===================== variants =====================
+const collapsed = {};
+const VARIANTS = {
+  A: { name: 'Track stack', mount(app) {
+    app.className = 'vA';
+    app.innerHTML = `<div class="top"><div class="pv"></div><div class="insp"></div></div><div class="transport">${transportHTML()}</div><div class="tlh"></div>`;
+    mountPreview($('.pv', app)); wireTransport($('.transport', app)); wireInspector($('.insp', app));
+    const rows = [];
+    for (const a of AVATARS) {
+      const col = collapsed[a.id];
+      rows.push({ cls: 'grp', h: 24, avatar: a.id, head: `${col ? '▸' : '▾'} <span class="dot" style="background:${a.color}"></span>${a.name}`, onHead: () => { collapsed[a.id] = !col; remount(); },
+        layers: col ? [{ kind: 'wave', avatar: a.id, canvas: 1 }] : [] });
+      if (!col) rows.push(
+        { h: 40, avatar: a.id, head: 'Voice', layers: [{ kind: 'wave', avatar: a.id, canvas: 1 }] },
+        { h: 22, avatar: a.id, head: 'Lip sync', layers: [{ kind: 'lips', avatar: a.id, canvas: 1 }] },
+        { h: 20, avatar: a.id, head: 'Mute-mouth', layers: [{ kind: 'mute', avatar: a.id }] },
+        { h: 24, avatar: a.id, head: 'Motions', layers: [{ kind: 'motion', avatar: a.id }] },
+        { h: 26, avatar: a.id, head: 'Expressions', layers: [{ kind: 'expr', avatar: a.id }] },
+        { h: 24, avatar: a.id, head: 'Pose', layers: [{ kind: 'pose', avatar: a.id }] });
+    }
+    rows.push({ cls: 'grp', h: 24, head: 'Scene', layers: [] }, { h: 28, head: 'Overlays', layers: [{ kind: 'ovl' }] }, { h: 26, head: 'Background', layers: [{ kind: 'bg' }] });
+    timelines = [new Timeline($('.tlh', app), rows, { headerW: 130 })];
+  } },
+  B: { name: 'Avatar lanes', mount(app) {
+    app.className = 'vB';
+    app.innerHTML = `<div class="transport">${transportHTML('<button data-act="pip">preview size</button>')}</div><div class="tlh"></div><div class="pip pv"></div><div class="pop insp"></div>`;
+    mountPreview($('.pip', app)); wireTransport($('.transport', app)); wireInspector($('.pop', app));
+    const rows = AVATARS.map(a => ({ h: 156, avatar: a.id, cls: 'comp',
+      head: `<div class="bhead"><b><span class="dot" style="background:${a.color}"></span>${a.name}</b><small style="line-height:1">motions<br><br><br>expressions<br><br><br><br>voice<br><br><br><br>lip sync</small></div>`,
+      layers: [
+        { kind: 'pose', avatar: a.id, top: 0, h: 155, pass: 1, z: 5 },
+        { kind: 'motion', avatar: a.id, top: 4, h: 24 },
+        { kind: 'expr', avatar: a.id, top: 32, h: 28 },
+        { kind: 'wave', avatar: a.id, canvas: 1, top: 66, h: 58 },
+        { kind: 'mute', avatar: a.id, top: 66, h: 58, pass: 1, z: 2 },
+        { kind: 'lips', avatar: a.id, canvas: 1, top: 128, h: 24 },
+      ] }));
+    rows.push({ h: 76, head: '<div class="bhead"><b>Scene</b><small>overlays · background</small></div>', layers: [{ kind: 'ovl', top: 2, h: 34 }, { kind: 'bg', top: 40, h: 34 }] });
+    timelines = [new Timeline($('.tlh', app), rows, { headerW: 96, corner: 'right-click a lane' })];
+    frameHooks.push(placePopover);
+  } },
+  C: { name: 'Overview + by kind', mount(app) {
+    app.className = 'vC';
+    const chips = (type, list, extra = x => ({})) => list.map(k => `<span class="chip" draggable="true" data-p='${JSON.stringify({ type, ...extra(k) })}'>${k}</span>`).join('');
+    app.innerHTML = `<div class="pal"><div class="muted">Drag onto a lane.</div>
+      <h5>Motions</h5>${chips('motion', MOTIONS, k => ({ kind: k }))}
+      <h5>Expressions</h5>${chips('expr', EXPRS, k => ({ kind: k }))}
+      ${AVATARS.map(a => `<h5>Poses · ${a.name}</h5>${chips('pose', a.poses, k => ({ pose: k, avatar: a.id }))}`).join('')}
+      <h5>Mute-mouth</h5>${chips('mute', ['mute'])}
+      <h5>Overlays</h5>${chips('ovl', OVLS, k => ({ src: k }))}
+      <h5>Backgrounds</h5>${chips('bg', Object.keys(BGS), k => ({ src: k }))}</div>
+      <div class="center"><div class="pv"></div><div class="transport">${transportHTML()}</div><canvas class="ov"></canvas><div class="tlh"></div></div><div class="insp"></div>`;
+    app.querySelectorAll('.chip').forEach(ch => ch.addEventListener('dragstart', e => e.dataTransfer.setData('application/x-puff', ch.dataset.p)));
+    mountPreview($('.pv', app)); wireTransport($('.transport', app)); wireInspector($('.insp', app));
+    const kinds = [['Voice', 'wave', 24, 1], ['Lip sync', 'lips', 15, 1], ['Motions', 'motion', 20], ['Expressions', 'expr', 22], ['Pose', 'pose', 20], ['Mute-mouth', 'mute', 16]];
+    const rows = kinds.map(([lab, k, h, cv]) => ({ h: h * 2 + 2, head: `${lab}<span class="subs">${AVATARS.map(a => `<i style="color:${a.color};height:${h + 1}px">${a.name}</i>`).join('')}</span>`,
+      layers: AVATARS.map((a, i) => ({ kind: k, avatar: a.id, canvas: cv, top: i * (h + 1), h })) }));
+    rows.push({ h: 28, head: 'Overlays', layers: [{ kind: 'ovl' }] }, { h: 26, head: 'Background', layers: [{ kind: 'bg' }] });
+    timelines = [new Timeline($('.tlh', app), rows, { headerW: 140 })];
+    mountOverview($('.ov', app));
+  } },
+};
+
+// popover inspector for variant B
+function placePopover() {
+  const pop = $('.vB .pop'); if (!pop) return; const el = $('.vB .it.sel');
+  if (!el || view.dragging) { pop.style.display = 'none'; return; }
+  const r = el.getBoundingClientRect(); pop.style.display = 'block';
+  pop.style.left = clamp(r.left, 4, innerWidth - 260) + 'px';
+  const below = r.bottom + 6; pop.style.top = (below + pop.offsetHeight > innerHeight - 60 ? r.top - pop.offsetHeight - 6 : below) + 'px';
+}
+
+// overview strip for variant C
+let ovBase = null;
+function mountOverview(c) {
+  const draw = () => {
+    const W = c.clientWidth, H = 46, dpr = devicePixelRatio || 1; c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr);
+    if (!ovBase || ovBase.width !== c.width) {
+      ovBase = document.createElement('canvas'); ovBase.width = c.width; ovBase.height = c.height; const b = ovBase.getContext('2d'); b.scale(dpr, dpr);
+      b.fillStyle = '#17161c'; b.fillRect(0, 0, W, H);
+      AVATARS.forEach((a, k) => { b.fillStyle = a.color + 'aa'; for (const [s, e] of TALK[a.id]) b.fillRect(s / DUR * W, 6 + k * 13, Math.max(1, (e - s) / DUR * W), 10); });
+    }
+    g.drawImage(ovBase, 0, 0, W, H);
+    for (const it of ep.items) { const f = it.at ?? it.start; g.fillStyle = it.type === 'pose' ? '#fff' : it.type === 'ovl' ? '#c9f' : '#fff5'; const y = it.type === 'ovl' || it.type === 'bg' ? 34 : 32; g.fillRect(f / DUR * W, y, it.type === 'pose' ? 2 : 1, it.type === 'pose' ? 12 : 8); }
+    const vx = view.scroll / DUR * W, vw = mainW() / view.ppf / DUR * W;
+    g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.fillStyle = '#ffffff18'; g.fillRect(vx, 1, Math.max(3, vw), H - 2); g.strokeRect(vx, 1, Math.max(3, vw), H - 2);
+    g.fillStyle = '#ff4d5e'; g.fillRect(view.play / DUR * W, 0, 2, H);
+  };
+  c.addEventListener('pointerdown', e => {
+    const r = c.getBoundingClientRect(), W = r.width, toF = x => (x - r.left) / W * DUR, vx = view.scroll / DUR * W + r.left, vw = mainW() / view.ppf / DUR * W;
+    if (e.clientX >= vx && e.clientX <= vx + vw) { const s0 = view.scroll, x0 = e.clientX; const mv = ev => setScroll(s0 + (ev.clientX - x0) / W * DUR); const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); }
+    else { view.play = clamp(Math.round(toF(e.clientX)), 0, DUR - 1); setScroll(view.play - mainW() / view.ppf / 2); }
+  });
+  frameHooks.push(draw);
+}
+
+// ===================== render loop =====================
+function renderLight() { for (const t of timelines) t.frame(); for (const c of previews) drawPreview(c); for (const h of frameHooks) h(); updateChrome(); }
+function renderAll() { for (const t of timelines) t.render(); document.querySelectorAll('.insp').forEach(el => { if (!el.contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') el.innerHTML = inspectorHTML(); }); renderLight(); renderState(); renderSwitcher(); }
+function updateChrome() {
+  document.querySelectorAll('.tc').forEach(e => e.textContent = fmt(view.play));
+  document.querySelectorAll('.rate').forEach(e => e.textContent = view.rate ? (view.rate > 0 ? '▶ ' : '◀ ') + Math.abs(view.rate) + '×' : '');
+  document.querySelectorAll('.tgt').forEach(e => { e.textContent = av(view.target).name; e.style.color = av(view.target).color; });
+  document.querySelectorAll('.io').forEach(e => e.textContent = view.inM != null || view.outM != null ? `in ${view.inM != null ? fmt(view.inM) : '–'} · out ${view.outM != null ? fmt(view.outM) : '–'}` : '');
+}
+function follow(center) { const W = mainW(), x = (view.play - view.scroll) * view.ppf; if (center || x < 0 || x > W - 30) setScroll(view.play - (center ? W / 2 : W * .1) / view.ppf); }
+let last = performance.now(), tick = 0;
+function loop(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (view.rate) { view.play = clamp(view.play + view.rate * dt * FPS, 0, DUR - 1); if (view.play <= 0 || view.play >= DUR - 1) view.rate = 0; const x = (view.play - view.scroll) * view.ppf; if (x > mainW() - 30 || x < 0) follow(); renderLight(); if (++tick % 10 === 0) renderState(); }
+  requestAnimationFrame(loop);
+}
+function renderState() {
+  const it = selItem(), counts = {}; ep.items.forEach(i => counts[i.type] = (counts[i.type] || 0) + 1);
+  $('#state pre').textContent = JSON.stringify({ variant: view.variant, playhead: fmt(view.play), frame: Math.round(view.play), rate: view.rate, zoom_px_per_frame: +view.ppf.toFixed(3),
+    visible: fmt(view.scroll) + ' → ' + fmt(view.scroll + mainW() / view.ppf), target: av(view.target).name, in: view.inM, out: view.outM, lipLane: view.lips,
+    lastAction: view.lastAction, undoDepth: undo.length, redoDepth: redo.length, counts, selected: it || null }, null, 1);
+}
+
+// ===================== keyboard =====================
+const edgePoints = () => [...new Set(edges(null).concat(0, DUR - 1))].sort((a, b) => a - b);
+function addAtPlayhead(kind) {
+  const f = Math.round(view.play), pre = snap(); let it;
+  if (RANGE[kind]) { const s = view.inM ?? f, e = view.outM != null && view.outM > s ? view.outM : s + 60; it = newItem(kind, view.target, s, Math.min(DUR, e)); }
+  else it = newItem(kind, view.target, f);
+  view.sel = it.id; commit(pre, 'add ' + kind + ' (key)');
+}
+addEventListener('keydown', e => {
+  if (e.target.closest('input,select,textarea,[contenteditable]')) return;
+  const k = e.key, f = Math.round(view.play);
+  if (e.altKey && (k === 'ArrowLeft' || k === 'ArrowRight')) { const keys = Object.keys(VARIANTS); setVariant(keys[(keys.indexOf(view.variant) + (k === 'ArrowRight' ? 1 : keys.length - 1)) % keys.length]); e.preventDefault(); return; }
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.shiftKey ? doRedo() : doUndo(); e.preventDefault(); return; }
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'y') { doRedo(); e.preventDefault(); return; }
+  if (e.ctrlKey || e.metaKey) return;
+  const act = {
+    ' ': () => { view.rate = view.rate ? 0 : 1; },
+    l: () => { view.rate = view.rate <= 0 ? 1 : Math.min(view.rate * 2, 8); }, L: () => { view.rate = view.rate <= 0 ? 1 : Math.min(view.rate * 2, 8); },
+    j: () => { view.rate = view.rate >= 0 ? -1 : Math.max(view.rate * 2, -8); }, J: () => { view.rate = view.rate >= 0 ? -1 : Math.max(view.rate * 2, -8); },
+    k: () => { view.rate = 0; }, K: () => { view.rate = 0; },
+    ArrowLeft: () => { view.rate = 0; view.play = clamp(f - (e.shiftKey ? FPS : 1), 0, DUR - 1); follow(); },
+    ArrowRight: () => { view.rate = 0; view.play = clamp(f + (e.shiftKey ? FPS : 1), 0, DUR - 1); follow(); },
+    ArrowUp: () => { const p = edgePoints().filter(x => x < f).pop(); if (p != null) { view.play = p; follow(); } },
+    ArrowDown: () => { const p = edgePoints().find(x => x > f); if (p != null) { view.play = p; follow(); } },
+    Home: () => { view.play = 0; follow(); }, End: () => { view.play = DUR - 1; follow(); },
+    i: () => { view.inM = f; }, o: () => { view.outM = f; },
+    Escape: () => { if (view.sel) view.sel = null; else { view.inM = view.outM = null; } },
+    Tab: () => { view.target = AVATARS[(AVATARS.findIndex(a => a.id === view.target) + 1) % AVATARS.length].id; },
+    m: () => addAtPlayhead('motion'), e: () => addAtPlayhead('expr'), p: () => addAtPlayhead('pose'), u: () => addAtPlayhead('mute'),
+    s: splitSel, Delete: delSel, Backspace: delSel,
+    '=': () => zoomPlayhead(1.5), '+': () => zoomPlayhead(1.5), '-': () => zoomPlayhead(1 / 1.5), '\\': fit,
+    '?': () => { const h = $('#help'); h.style.display = h.style.display === 'flex' ? 'none' : 'flex'; },
+  }[k];
+  if (/^[1-6]$/.test(k)) { view.lastMotion = MOTIONS[+k - 1]; const it = selItem(); if (it && it.type === 'motion') { const pre = snap(); it.kind = view.lastMotion; commit(pre, 'motion kind'); } else renderAll(); e.preventDefault(); return; }
+  if (act) { e.preventDefault(); act(); renderAll(); }
+});
+$('#help .box').innerHTML = `<h3 style="margin-top:0">Proposed shortcut map</h3><table>${[
+  ['Space', 'Play / pause'], ['J / K / L', 'Shuttle back / stop / forward (press again: 2×, 4×, 8×)'], ['← / →', 'Step 1 frame (Shift: 1 second)'],
+  ['↑ / ↓', 'Jump to previous / next edit point (any item edge)'], ['Home / End', 'Start / end'], ['I / O', 'Mark in / out (Esc clears)'],
+  ['Tab', 'Switch target Avatar for new items'], ['M', 'Add Motion at playhead (target Avatar)'], ['1–6', 'Choose Motion kind (nod, tilt, wink, greet, shake, laugh); retypes a selected Motion'],
+  ['E', 'Add Expression range: I→O, or 2 s from playhead'], ['U', 'Add Mute-mouth range: I→O, or 2 s'], ['P', 'Add Pose switch at playhead (next Pose)'],
+  ['S', 'Split selected range at playhead'], ['Delete', 'Delete selected'], ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+  ['= / −  ·  Ctrl+wheel', 'Zoom (around playhead / cursor)'], ['\\', 'Fit whole Episode'], ['Wheel', 'Scroll timeline sideways'],
+  ['Double-click a lane', 'Add an item there'], ['Right-click a lane', 'Add menu'], ['Drag', 'Move; drag edges to resize; hold Alt to stop snapping'],
+  ['Alt+← / →', 'Switch prototype variant'], ['?', 'This help'],
+].map(r => `<tr><td><kbd>${r[0]}</kbd></td><td>${r[1]}</td></tr>`).join('')}</table><p class="muted">Click anywhere to close.</p>`;
+$('#help').onclick = () => $('#help').style.display = 'none';
+
+// ===================== switcher (prototype chrome) =====================
+function setVariant(v) { view.variant = v; const p = new URLSearchParams(location.search); p.set('variant', v); history.replaceState(null, '', '?' + p); remount(); }
+function setLips(v) { view.lips = v; const p = new URLSearchParams(location.search); p.set('lips', v); history.replaceState(null, '', '?' + p); renderAll(); }
+function renderSwitcher() {
+  const s = $('#switcher'), keys = Object.keys(VARIANTS);
+  if (!s.dataset.built) {
+    s.dataset.built = 1;
+    s.innerHTML = `<span class="tag">PROTOTYPE</span><button data-v="-1">◀</button><span class="vl"></span><button data-v="1">▶</button>
+      <span class="seg2">lip-sync lane: <button data-l="blocks">blocks</button><button data-l="strip">strip</button><button data-l="curve">curve</button></span>
+      <button data-h>? keys</button><span class="msg" style="color:#c33;font-weight:500"></span>`;
+    s.onclick = e => { const d = e.target.dataset; if (d.v) setVariant(keys[(keys.indexOf(view.variant) + +d.v + keys.length) % keys.length]); if (d.l) setLips(d.l); if ('h' in d) $('#help').style.display = 'flex'; };
+  }
+  $('.vl', s).textContent = `${view.variant} · ${VARIANTS[view.variant].name}`;
+  s.querySelectorAll('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === view.lips));
+}
+function remount() {
+  if (!VARIANTS[view.variant]) view.variant = 'A';
+  timelines = []; previews = []; frameHooks = []; ovBase = null;
+  const app = $('#app'); app.innerHTML = ''; VARIANTS[view.variant].mount(app);
+  requestAnimationFrame(() => { if (view.ppf === 1 && !remount.done) { view.ppf = mainW() / (90 * FPS); view.scroll = 0; remount.done = 1; } setScroll(view.scroll); });
+}
+addEventListener('resize', () => renderAll());
+remount(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
