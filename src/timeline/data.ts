@@ -23,7 +23,8 @@ export interface EpisodeData {
 
 const e = encodeURIComponent;
 async function getJson<T>(url: string): Promise<T | null> {
-  const r = await fetch(url);
+  // a cache file that was missing a moment ago may exist now: never reuse a stored answer
+  const r = await fetch(url, { cache: 'no-store' });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}: ${url}`);
   return await r.json() as T;

@@ -93,9 +93,10 @@ export class MediaPipeline {
   }
 
   /** Builds every missing cache file for these media entries; concurrent calls share the work. */
-  async prepare(episodeDir: string, media: Iterable<MediaEntry>): Promise<string[]> {
+  /** @param only build just these kinds of cache (default: all a media entry needs) */
+  async prepare(episodeDir: string, media: Iterable<MediaEntry>, only?: readonly CacheKind[]): Promise<string[]> {
     const jobs: Promise<void>[] = [];
-    for (const entry of media) for (const kind of neededCaches(entry)) jobs.push(this.ensure(episodeDir, entry, kind));
+    for (const entry of media) for (const kind of neededCaches(entry)) if (!only || only.includes(kind)) jobs.push(this.ensure(episodeDir, entry, kind));
     // one failing cache doesn't stop the others; the errors are reported together
     return (await Promise.allSettled(jobs)).flatMap(r => r.status === 'rejected' ? [(r.reason as Error).message] : []);
   }
