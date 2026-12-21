@@ -2,6 +2,7 @@
 import { PARAMS } from './rig.js';
 import { MOTIONS, IDLE_MOTIONS, ADDITIVE, sampleTrack } from './motions.js';
 import { VOWELS, kanaToMoras, sampleMoras } from './kana.js';
+import { createRandom } from './random.js';
 
 const ALL_MOTIONS = { ...MOTIONS, ...IDLE_MOTIONS };
 // scales the head / body / arm tracks of idle motions (they are authored at full size, so 1)
@@ -59,8 +60,9 @@ const SPRINGS = {
 };
 
 export class Motion {
-  /** @param {number[]} gazeCenter */
-  constructor(gazeCenter) {
+  /** @param {number[]} gazeCenter @param {{ seed?: number }} [options] */
+  constructor(gazeCenter, { seed = 1 } = {}) {
+    this.random = createRandom(seed);   // the only source of randomness in the brain
     this.mode = 'auto';           // auto | mouse | manual
     this.P = Object.fromEntries(PARAMS.map(p => [p.id, p.def]));
     this.manual = { ...this.P };
@@ -98,6 +100,23 @@ export class Motion {
   }
 
   setExpression(k) { this.expr = k; }
+
+  /** Everything that evolves over time, as plain data (for checkpoints). */
+  getState() {
+    const state = {};
+    // callbacks belong to whoever owns this instance, not to the snapshot
+    for (const [key, value] of Object.entries(this)) if (typeof value !== 'function' && key !== 'onMotion') state[key] = value;
+    return structuredClone({ ...state, random: this.random.getState() });
+  }
+
+  /** @param {ReturnType<Motion['getState']>} state */
+  setState(state) {
+    const { random, ...rest } = structuredClone(state);
+    delete rest.onMotion;
+    for (const key of Object.keys(this)) if (typeof this[key] !== 'function' && key !== 'onMotion' && !(key in rest)) delete this[key];
+    Object.assign(this, rest);
+    this.random.setState(random);
+  }
 
   hasMotion(id) { return id in ALL_MOTIONS; }
 
@@ -173,7 +192,7 @@ export class Motion {
     if (v < peak * 0.6) this.syllableArmed = true;
     else if (this.syllableArmed && v > peak * 0.8 && v > 0.1) {
       this.syllableArmed = false;
-      const r = Math.random();
+      const r = this.random();
       this.vowel = r < 0.4 ? 'a' : r < 0.58 ? 'o' : r < 0.74 ? 'e' : r < 0.88 ? 'i' : 'u';
     }
     const range = this.voicePeak - this.voiceTrough;
@@ -192,7 +211,7 @@ export class Motion {
   // and a period that drifts between ~3.2 and 4.6 s so it never looks metronomic.
   breathValue(dt) {
     this.breathPhase = (this.breathPhase ?? 0) + dt / (this.breathPeriod ?? 3.8);
-    if (this.breathPhase >= 1) { this.breathPhase -= 1; this.breathPeriod = 3.2 + Math.random() * 1.4; }
+    if (this.breathPhase >= 1) { this.breathPhase -= 1; this.breathPeriod = 3.2 + this.random() * 1.4; }
     const x = this.breathPhase;
     if (x < 0.4) return sstep(0, 0.4, x);
     if (x < 0.88) return 1 - sstep(0.4, 0.88, x);
@@ -202,7 +221,7 @@ export class Motion {
   // pick one at random, never the one that just played
   playRandom(ids) {
     const pool = ids.filter(k => k !== this.lastAuto);
-    this.playMotion(pool[Math.floor(Math.random() * pool.length)]);
+    this.playMotion(pool[Math.floor(this.random() * pool.length)]);
   }
 
   playMotion(id) {
@@ -218,7 +237,7 @@ export class Motion {
     const x = (b.t - b.start) / 0.17;
     if (x >= 1) {
       if (b.double) { b.double = false; b.start = b.t + 0.07; }
-      else { b.start = b.t + 1.8 + Math.random() * 4.2; b.double = Math.random() < 0.18; }
+      else { b.start = b.t + 1.8 + this.random() * 4.2; b.double = this.random() < 0.18; }
       return 1;
     }
     return x < 0.45 ? 1 - x / 0.45 : (x - 0.45) / 0.55;
@@ -243,15 +262,15 @@ export class Motion {
       T.handAngle = fbm(t * 0.21, 7) * 5;
       // glances
       if (t > this.gaze.next) {
-        const r = Math.random();
-        this.gaze.x = r < 0.45 ? 0 : (Math.random() * 2 - 1) * 0.8;
-        this.gaze.y = r < 0.45 ? 0 : (Math.random() * 2 - 1) * 0.5;
-        this.gaze.next = t + 0.8 + Math.random() * 2.5;
+        const r = this.random();
+        this.gaze.x = r < 0.45 ? 0 : (this.random() * 2 - 1) * 0.8;
+        this.gaze.y = r < 0.45 ? 0 : (this.random() * 2 - 1) * 0.5;
+        this.gaze.next = t + 0.8 + this.random() * 2.5;
       }
       T.gazeX = this.gaze.x + T.angleX / 60;
       T.gazeY = this.gaze.y + T.angleY / 60;
       // occasional finger tapping on the chin
-      if (t > this.tap.next) { this.tap.until = t + 1.1; this.tap.next = t + 5 + Math.random() * 6; }
+      if (t > this.tap.next) { this.tap.until = t + 1.1; this.tap.next = t + 5 + this.random() * 6; }
       // random playback: reactions every ~15-25 s, small idle motions every few seconds in between
       // while talking: no random motions, just nod along with the voice
       if (this.speaking) {
@@ -267,11 +286,11 @@ export class Motion {
       if (this.speaking) { /* no random playback */ }
       else if (!this.play && this.autoMotion && t > this.nextAuto) {
         this.playRandom(Object.keys(MOTIONS).filter(k => k !== 'surprise'));
-        this.nextAuto = t + 15 + Math.random() * 10;
+        this.nextAuto = t + 15 + this.random() * 10;
         this.nextIdle = Math.max(this.nextIdle, t + 5);
       } else if (!this.play && this.autoIdle && t > this.nextIdle) {
         this.playRandom(Object.keys(IDLE_MOTIONS));
-        this.nextIdle = t + 5 + Math.random() * 5;   // counted from the start, so 1-5 s of plain idling after it
+        this.nextIdle = t + 5 + this.random() * 5;   // counted from the start, so 1-5 s of plain idling after it
       }
     } else if (this.mode === 'mouse' && this.pointer) {
       const dx = (this.pointer[0] - this.faceCenter[0]) / 500, dy = (this.pointer[1] - this.faceCenter[1]) / 500;
