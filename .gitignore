@@ -2,3 +2,18 @@ node_modules/
 dist/
 .env
 *.log
+.DS_Store
+docs/screenshots/
+test-results/
+playwright-report/
+__pycache__/
+projects/
+work/
+samples/**/review/
+.playwright-mcp/
+
+# Puff Editor
+workspace/
+# Rhubarb is fetched by tools/fetch-rhubarb.mjs; only its licence may be committed.
+vendor/rhubarb/*
+!vendor/rhubarb/LICENSE.md
