@@ -14,7 +14,7 @@
 
 **Avatar**: a Character placed in an Episode. It has a current Pose, a position, scale and flip from the Layout, and is driven by one Speaker track.
 
-**Speaker track**: the recorded audio file of one person. One per Avatar. The final audio is the speaker tracks mixed.
+**Speaker track**: the recorded audio file of one person. One per Avatar, with its own volume, which is set automatically on import so the voices sound equally loud. The final audio is the speaker tracks mixed at their volumes.
 
 **Lip sync**: mouth shapes over time, generated automatically once per Speaker track and closed wherever that track isn't Talking. Never hand-edited: it is adjusted only through the bleed gate settings and Mute-mouth ranges.
 
@@ -40,9 +40,9 @@
 
 **Short**: a separate 9:16 Episode created from an in/out range of another Episode, carrying that range's audio, lip sync and markers.
 
-**Episode render**: the finished video: 1080p, 30 fps, MP4, rendered offline frame by frame.
+**Episode render**: the finished video: 1080p, 30 fps, MP4, rendered offline frame by frame. Its audio is brought to a fixed loudness target, the level YouTube expects.
 
-**Alpha export**: an avatars-only render with a transparent background (ProRes 4444) for finishing in DaVinci Resolve. Carries the mixed speaker audio.
+**Alpha export**: an avatars-only render with a transparent background (ProRes 4444) for finishing in DaVinci Resolve. Carries the mixed speaker audio at the track volumes, without the loudness target, so final loudness is set in Resolve.
 
 **Render job**: one queued Episode render or Alpha export. It works from a snapshot of the Episode taken when the job starts, so later edits don't change it, and a cancelled or interrupted job can be resumed. Jobs run one at a time.
 
