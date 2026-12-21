@@ -5,7 +5,7 @@ import { dismissGuide, samplePresent, sampleSkipReason } from './sample';
 
 test('paths stay hidden while copies keep full paths, folder buttons work and recipient changes persist', async ({ page, context }) => {
   test.skip(!samplePresent, sampleSkipReason); await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   let finishLoading!: () => void;
   const loading = new Promise<void>(resolve => { finishLoading = resolve; });
   const layersUrl = '**/__studio/projects/sample-miko-qipao/built/layers.json';
@@ -67,7 +67,7 @@ test('blocked preference storage still allows recipient and wheel mode changes',
   test.skip(!samplePresent, sampleSkipReason);
   await page.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked', 'SecurityError'); } }); });
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.getByTestId('variants-panel').getByRole('checkbox', { name: 'Mouth', exact: true }).check();
   await page.getByTestId('ask-agent-variants').getByRole('button', { name: 'Claude Code', exact: true }).click();
   await expect(page.getByTestId('ask-agent-variants').getByRole('textbox')).toContainText('Claude Code cannot generate images');

@@ -16,7 +16,7 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 async function open(page: Page, project: string) {
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.locator('.open-menu > summary').click();
   await page.getByTestId(`project-${project}`).click();
   await expect(page.getByTestId('project-location')).toBeVisible();
@@ -96,7 +96,7 @@ for (const sprites of [true, false]) test(`vowels and text change mouth pixels $
 test('unavailable local server keeps the project picker and rig download without page errors', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.route('**/__studio/projects', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.locator('.open-menu > summary').click();
   await expect(page.getByLabel('Local projects', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Browse for a project folder…', exact: true })).toBeVisible();
@@ -156,7 +156,7 @@ test('recent projects persist in order, auto-reopen, remove missing entries, and
 });
 
 test('picker projects without a persistent handle show Browse again in recent history', async ({ page }) => {
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await page.getByLabel('Open project folder files', { exact: true }).setInputFiles(directory);
   await page.locator('.open-menu > summary').click();
   await expect(page.locator('.project-menu').getByTestId(`recent-folder:${name}`)).toContainText('Browse again');

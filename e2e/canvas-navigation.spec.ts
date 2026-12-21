@@ -3,7 +3,7 @@ import { dismissGuide, samplePresent, sampleSkipReason } from './sample';
 
 test.beforeEach(async ({ page }) => {
   test.skip(!samplePresent, sampleSkipReason);
-  await page.goto('/'); await dismissGuide(page);
+  await page.goto('/rig'); await dismissGuide(page);
   await expect(page.getByTestId('preview-status')).toHaveAttribute('data-state', 'ready');
   await expect.poll(async () => Number(await page.getByTestId('editor').getAttribute('data-scale'))).toBeLessThan(1);
 });
