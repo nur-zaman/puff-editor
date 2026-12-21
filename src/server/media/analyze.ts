@@ -6,7 +6,8 @@ export const SAMPLE_RATE = 48_000;
 export const FPS = 30;
 const FRAME_SAMPLES = SAMPLE_RATE / FPS;                // 1600
 export const PEAK_RATES = [100, 20, 4, 1] as const;     // buckets per second, finest first
-export const SILENCE_DB = -100;
+import { SILENCE_DB } from '../../lipsync/talking';
+export { SILENCE_DB };
 
 /** BS.1770 K-weighting at 48 kHz (high shelf, then high pass), as two biquads. */
 const K = [
