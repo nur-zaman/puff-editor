@@ -37,7 +37,16 @@ OK commits the Avatar as **one undo step**: the new `avatars[]` entry, appended 
 
 ### Placement
 
-Only the new Avatar is placed (`placeNewAvatar`). Its art goes in the middle of the widest free horizontal gap between the existing Avatars' drawn art and the frame edges, standing on the bottom edge. It is scaled to fit 90% of the frame height and the gap's width, and is never enlarged past scale 1; `flip` is false. Existing Avatars don't move. To re-space everyone, the user applies the built-in **Side by side** Layout preset (#94), another undo step. The art size comes from the Pose's `rig.json` image size and its Library alignment, the same `ArtInfo` that Make short uses.
+*Updated by #104.*
+
+The new Avatar is placed by `placeNewAvatar`; `flip` is false. The art size comes from the Pose's `rig.json` image size and its Library alignment, the same `ArtInfo` that Make short uses.
+
+- **The first Avatar** stands in the middle of the frame on the bottom edge, scaled to fit 90% of the frame height and 95% of the width, never enlarged past scale 1.
+- **Later Avatars match the scale of the largest existing Avatar** (at most 90% of the frame height), so two Avatars of the same Character come in the same size (#104). Scale is relative to the Library alignment, so different Characters come in at their aligned sizes.
+- If the art fits, at that scale, in 95% of the widest free horizontal gap between the existing Avatars' drawn art and the frame edges, it goes in the middle of that gap, standing on the bottom edge. Existing Avatars don't move.
+- Otherwise every Avatar is re-spaced as the built-in **Side by side** Layout preset (#94) would place them, the new one in the gap's order, in the same undo step as the add.
+
+*Changed by #104:* before, the new Avatar was shrunk to fit the gap and nobody moved, so a second Avatar of the same Character came in visibly smaller.
 
 ### Auto-level
 

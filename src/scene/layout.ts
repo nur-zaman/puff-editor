@@ -48,27 +48,37 @@ export function resizeBox(b: Box, dx: number, dy: number, minSide = 16): Box {
 }
 
 /**
- * Where a new Avatar goes (ADR 0008): in the widest free horizontal gap between the existing
- * Avatars' art and the frame edges, standing on the bottom edge, scaled to fit 90% of the frame
- * height and the gap's width, and never enlarged past scale 1. The others don't move.
- * @param existing each Avatar's anchor x and its drawn art (null: not drawn yet, only its anchor counts)
- * @param art the new Avatar's initial Pose (null: unknown; the anchor goes mid-gap at scale 1)
+ * Where a new Avatar goes (ADR 0008, #104). Its scale matches the largest existing Avatar's (the
+ * first Avatar: fitted to 90% of the frame height, never past scale 1), so Avatars of one Character
+ * come in the same size. If its art fits the widest free horizontal gap between the existing
+ * Avatars' art and the frame edges at that scale, it stands there on the bottom edge and the others
+ * don't move. Otherwise everyone is re-spaced Side by side (one shared scale that fits them all).
+ * @param existing each Avatar's Layout and its drawn art (null: not drawn yet, only its anchor counts)
+ * @param art the new Avatar's initial Pose (null: unknown; the anchor goes mid-gap at the matched scale)
+ * @returns the new Avatar's Layout, and the existing Avatars' new Layouts when they were re-spaced
  */
-export function placeNewAvatar(existing: readonly { x: number; rect: Box | null }[], art: ArtInfo | null, width: number, height: number): AvatarLayout {
-  const taken = existing.map(e => e.rect ? [e.rect.x, e.rect.x + e.rect.w] : [e.x, e.x])
+export function placeNewAvatar(existing: readonly { layout: AvatarLayout; rect: Box | null }[], art: ArtInfo | null, width: number, height: number): { layout: AvatarLayout; respaced: AvatarLayout[] | null } {
+  const taken = existing.map(e => e.rect ? [e.rect.x, e.rect.x + e.rect.w] : [e.layout.x, e.layout.x])
     .map(([a, b]) => [Math.max(0, Math.min(width, a)), Math.max(0, Math.min(width, b))]).sort((p, q) => p[0] - q[0]);
   let gap = [0, width], best = -1, from = 0;
   for (const [a, b] of [...taken, [width, width]]) {
     if (a - from > best) { best = a - from; gap = [from, a]; }
     from = Math.max(from, b);
   }
-  const [g0, g1] = gap;
-  if (!art || art.width <= 0 || art.height <= 0) return { x: Math.round((g0 + g1) / 2), y: height, scale: 1, flip: false };
+  const [g0, g1] = gap, room = 0.95 * Math.max(1, g1 - g0);
+  const matched = existing.length ? Math.max(...existing.map(e => e.layout.scale)) : 1;
+  if (!art || art.width <= 0 || art.height <= 0) return { layout: { x: Math.round((g0 + g1) / 2), y: height, scale: matched, flip: false }, respaced: null };
   const unitW = art.width * art.alignScale, unitH = art.height * art.alignScale;
-  const scale = Math.max(MIN_SCALE, Math.min(1, 0.9 * height / unitH, 0.95 * Math.max(1, g1 - g0) / unitW));
+  let scale = Math.max(MIN_SCALE, Math.min(matched, 0.9 * height / unitH));
+  if (!existing.length) scale = Math.max(MIN_SCALE, Math.min(scale, room / unitW));
+  else if (unitW * scale > room) {
+    const items = existing.map(e => ({ layout: e.layout, art: e.rect && e.rect.w > 0 && e.rect.h > 0 && e.layout.scale > 0 ? artFromRect(e.layout, e.rect) : null }));
+    const all = sideBySide([...items, { layout: { x: (g0 + g1) / 2, y: height, scale, flip: false }, art }], width, height).map(roundLayout);
+    return { layout: all[all.length - 1], respaced: all.slice(0, -1) };
+  }
   const s = scale * art.alignScale, w = art.width * s, h = art.height * s;
   const left = g0 + (g1 - g0 - w) / 2;
-  return { x: Math.round(left + art.anchor[0] * s), y: Math.round(height - h + art.anchor[1] * s), scale: Math.round(scale * 1000) / 1000, flip: false };
+  return { layout: { x: Math.round(left + art.anchor[0] * s), y: Math.round(height - h + art.anchor[1] * s), scale: Math.round(scale * 1000) / 1000, flip: false }, respaced: null };
 }
 
 // ---- presets ----
@@ -93,7 +103,8 @@ export function artFromRect(layout: AvatarLayout, rect: Box): ArtInfo {
 export const SIDE_BY_SIDE_ID = 'built-in:side-by-side';
 /**
  * Built-in presets for any Episode with two or more Avatars (#74): "Side by side" spaces the Avatars
- * evenly across the width, bottom-aligned and scaled to fit (never enlarged), each keeping its flip.
+ * evenly across the width, bottom-aligned at one shared scale (#104: the largest current scale, or
+ * less to fit them all), each keeping its flip.
  * @param rects where each Avatar's art is drawn now (an Avatar without one keeps its scale and stands on the bottom edge)
  */
 export function builtInPresets(episode: Episode, rects: readonly { id: string; rect: Box }[]): LayoutPreset[] {

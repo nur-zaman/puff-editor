@@ -107,6 +107,15 @@ describe('the built-in Side by side preset (#74)', () => {
     expect(p.avatars.map(l => l.x)).toEqual([270, 810]);
     expect(p.avatars.map(l => l.y)).toEqual([1920, 1920]);
   });
+  test('Avatars at different scales come out at one shared scale, the largest that fits (#104)', () => {
+    const big = { ...avatar('a', 400), layout: { x: 400, y: 900, scale: 0.671, flip: false } };
+    const small = { ...avatar('b', 1500), layout: { x: 1500, y: 900, scale: 0.521, flip: false } };
+    const ep = { ...createEpisode('landscape'), avatars: [big, small] };
+    const [p] = builtInPresets(ep, ep.avatars.map(a => ({ id: a.id, rect: avatarRect(a.layout, art) })));
+    // both fit their 960 px half at 0.671: the smaller one grows to match
+    expect(p.avatars.map(l => l.scale)).toEqual([0.671, 0.671]);
+    expect(p.avatars.map(l => l.x)).toEqual([480, 1440]);
+  });
   test('none for fewer than two Avatars', () => {
     expect(builtInPresets({ ...createEpisode('landscape'), avatars: [avatar('a', 1)] }, [])).toEqual([]);
   });
