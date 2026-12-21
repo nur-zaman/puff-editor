@@ -11,7 +11,11 @@ export interface MeshAvatarOptions {
   padSide?: number;
   fit?: 'contain' | 'cover';
   preserveMouthForm?: boolean;
+  /** Seed of the engine's random generator (default 1). */
+  seed?: number;
 }
+/** Opaque, structured-cloneable snapshot of an avatar's evolving state. */
+export type MeshAvatarState = { readonly motion: unknown; readonly physics: unknown; readonly sprites: unknown; readonly parameters: Record<string, number>; readonly parameterWeight: number; readonly lastParameters: Record<string, number> };
 export interface MeshAvatar {
   readonly motions: { id: string; label: string; idle: boolean }[];
   setParameters(parameters: Record<string, number>, weight?: number): void;
@@ -31,6 +35,10 @@ export interface MeshAvatar {
   onMotion(listener: (id: string | null) => void): () => void;
   advance(seconds: number, fps?: number): void;
   advanceParameters(seconds: number): void;
+  /** Step `frames` fixed steps of 1/fps (default 30) without deforming or drawing. */
+  simulate(frames: number, fps?: number): void;
+  getState(): MeshAvatarState;
+  setState(state: MeshAvatarState): void;
   destroy(): void;
 }
 

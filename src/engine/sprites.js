@@ -70,13 +70,39 @@ export function createSpriteModule(engine, rig) {
     return 1 - sstep(0.55, 0.95, Math.hypot(u, v));
   }
 
+  /** Which eye and mouth drawings show, and their cross-fades: pure state, no drawing. */
+  function createSpriteState() {
+    const initial = () => ({ eyeState: [0, 1].map(() => ({ cur: 'open', prev: 'open', t: 1 })), lastShape: null });
+    let { eyeState, lastShape } = initial();
+    return {
+      getState() { return structuredClone({ eyeState, lastShape }); },
+      /** null resets to the initial state (a snapshot from a simulation without sprites). */
+      setState(state) { ({ eyeState, lastShape } = state ? structuredClone(state) : initial()); },
+      /** Advance by dt for parameters P; returns the frame's eye fades and mouth shape. */
+      step(P, dt) {
+        // the frame is picked by openness; when it changes, the new drawing fades in over
+        // EYE_FADE_SEC (a time-based cross-fade, so no double image is ever held)
+        const eyes = [[P.eyeROpen, P.eyeSmile], [P.eyeLOpen, P.eyeSmileL ?? P.eyeSmile]].map(([open, smile], i) => {
+          const st = eyeState[i];
+          const want = eyeSprite(open, smile) ?? 'open';
+          if (want !== st.cur) { st.prev = st.cur; st.cur = want; st.t = 0; }
+          st.t = Math.min(1, st.t + dt / EYE_FADE_SEC);
+          return { cur: st.cur, prev: st.prev, t: st.t, k: sstep(0, 1, st.t) };
+        });
+        const shape = mouthShape(P.mouthOpen, P.mouthForm, lastShape);
+        lastShape = shape;
+        return { eyes, mouth: shape };
+      },
+    };
+  }
+
   /**
    * @param R        Renderer
    * @param sheet    parsed sprites.json ({ build, layers: { name: [x, y, w, h] } })
    * @param imgs     { name: HTMLImageElement }
    * @param buildGrid, alphaOf  helpers from the renderer / page
    */
-  function createSprites(R, sheet, imgs, buildGrid, alphaOf) {
+  function createSprites(R, sheet, imgs, buildGrid, alphaOf, state = createSpriteState()) {
     const items = {};
     // draw order matters for the cross-fades: half-closed under closed / smiling (the fade-in frame is drawn on top)
     const order = n => (n.startsWith('eyes_half') ? 0 : n.startsWith('eyes_') ? 1 : 2);
@@ -94,8 +120,6 @@ export function createSpriteModule(engine, rig) {
       items[name] = { mesh, W, inner, layer };
     }
     const tmp = [0, 0];
-    let lastShape = null;
-    const eyeState = [0, 1].map(() => ({ cur: 'open', prev: 'open', t: 1 }));
 
     function place(item, P, phys, squash, width = 1) {
       const r = item.mesh.rest, o = item.mesh.pos;
@@ -115,24 +139,13 @@ export function createSpriteModule(engine, rig) {
 
     return {
       /**
-       * Show / hide and deform the sprites for this frame.
+       * Show / hide and deform the sprites for a frame computed by createSpriteState().step().
        * Returns which eyes are covered by a sprite, so the layered eye parts can be hidden.
        */
-      update(P, phys, dt = 1 / 60) {
+      apply(frame, P, phys) {
         for (const it of Object.values(items)) it.layer.visible = false;
         const covered = [false, false];
-        const eyes = [
-          [P.eyeROpen, P.eyeSmile],
-          [P.eyeLOpen, P.eyeSmileL ?? P.eyeSmile],
-        ];
-        // the frame is picked by openness; when it changes, the new drawing fades in over
-        // EYE_FADE_SEC (a time-based cross-fade, so no double image is ever held)
-        eyes.forEach(([open, smile], i) => {
-          const st = eyeState[i];
-          const want = eyeSprite(open, smile) ?? 'open';
-          if (want !== st.cur) { st.prev = st.cur; st.cur = want; st.t = 0; }
-          st.t = Math.min(1, st.t + dt / EYE_FADE_SEC);
-          const k = sstep(0, 1, st.t);
+        frame.eyes.forEach((st, i) => {
           const show = (name, alpha) => {
             if (name === 'open' || alpha <= 0.001) return;
             const it = items[`${name}_${i}`];
@@ -141,19 +154,15 @@ export function createSpriteModule(engine, rig) {
             it.layer.alpha = alpha;
             place(it, P, phys, 1);
           };
-          // the outgoing frame stays fully drawn underneath while the new one fades in on top;
-          // fading out to the open eye works the other way round
           // whichever frame is drawn higher up (closed/smile above half, both above the open eye)
           // does the fading, the lower one stays solid, so the eye is never see-through
           const rank = n => (n === 'open' ? -1 : n === 'eyes_half' ? 0 : 1);
           if (st.t >= 1) show(st.cur, 1);
-          else if (rank(st.cur) > rank(st.prev)) { show(st.prev, 1); show(st.cur, k); }
-          else { show(st.cur, 1); show(st.prev, 1 - k); }
-          covered[i] = st.cur !== 'open' && k >= 0.999;
+          else if (rank(st.cur) > rank(st.prev)) { show(st.prev, 1); show(st.cur, st.k); }
+          else { show(st.cur, 1); show(st.prev, 1 - st.k); }
+          covered[i] = st.cur !== 'open' && st.k >= 0.999;
         });
-        const shape = mouthShape(P.mouthOpen, P.mouthForm, lastShape);
-        lastShape = shape;
-        const def = shape && MOUTH_SHAPES[shape];
+        const def = frame.mouth && MOUTH_SHAPES[frame.mouth];
         const mt = def && items[def.sprite];
         if (mt) {
           mt.layer.visible = true;
@@ -163,9 +172,11 @@ export function createSpriteModule(engine, rig) {
           const squash = Math.min(1.1, Math.max(0.5, P.mouthOpen / def.ref));
           place(mt, P, phys, squash, def.width);
         }
-        return { eyes: covered, mouth: shape };
+        return { eyes: covered, mouth: frame.mouth };
       },
+      /** Step a sprite state and apply it (compatibility helper for callers and tests). */
+      update(P, phys, dt = 1 / 60) { return this.apply(state.step(P, dt), P, phys); },
     };
   }
-  return { createSprites, mouthShape, eyeSprite };
+  return { createSprites, createSpriteState, mouthShape, eyeSprite };
 }

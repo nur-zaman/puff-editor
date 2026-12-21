@@ -1,3 +1,6 @@
+/** Physics substeps of at most 1/240 s: 8 for a 1/30 s frame (tolerant of float error in dt). */
+export const physicsSubsteps = dt => Math.max(1, Math.ceil(dt * 240 - 1e-9));
+
 /** @param {ReturnType<import('./rig.js').createRig>} engine
  * @param {import('../rig/types').Rig} rig */
 export function createPhysics(engine, rig) {
@@ -40,6 +43,20 @@ export function createPhysics(engine, rig) {
   const clampLen = (v, m) => { const l = Math.hypot(v[0], v[1]); if (l > m) { v[0] *= m / l; v[1] *= m / l; } };
 
   class Physics {
+    /** Everything that evolves over time, as plain data (for checkpoints). */
+    getState() {
+      // `gain` (sway gain) is caller configuration and stays out of the snapshot
+      return structuredClone({ time: this.time, out: this.out, hair: this.hair, strands: this.strands,
+        chains: this.chains.map(c => ({ pts: c.pts, prev: c.prev, phi: c.phi, anchor: c.anchor, st: c.st })) });
+    }
+
+    setState(state) {
+      const s = structuredClone(state);
+      if (s.chains.length !== this.chains.length || s.strands.length !== this.strands.length) throw new Error('Physics state belongs to a different rig.');
+      this.time = s.time; this.out = s.out; this.hair = s.hair; this.strands = s.strands;
+      s.chains.forEach((c, i) => Object.assign(this.chains[i], c));
+    }
+
     constructor() {
       this.gain = 1;          // "sway gain"
       this.out = { gain: 1, bunL: [0, 0], bunR: [0, 0] };
@@ -66,7 +83,7 @@ export function createPhysics(engine, rig) {
     }
 
     step(P, dt) {
-      const sub = Math.max(1, Math.ceil(dt / (1 / 240)));
+      const sub = physicsSubsteps(dt);
       const h = Math.min(dt, 0.05) / sub;
       const roll = -P.angleZ / 30 * rig.head.maxRoll - P.bodyAngleZ / 10 * rig.body.maxRoll;
       const g = this.gain;

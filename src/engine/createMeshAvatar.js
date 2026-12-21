@@ -3,9 +3,8 @@
 // through the small API returned by createMeshAvatar().
 import { createRig } from './rig.js';
 import { createRenderer } from './renderer.js';
-import { createPhysics } from './physics.js';
 import { createSpriteModule } from './sprites.js';
-import { Motion } from './motion.js';
+import { createAvatarSimulation } from './simulation.js';
 import { MOTIONS, IDLE_MOTIONS } from './motions.js';
 
 const EYE_PARTS = ['ball', 'low', 'crease', 'lash'];   // back to front
@@ -66,7 +65,6 @@ export async function createMeshAvatarImpl(canvas, options) {
   const { IMG, EYES, baseWeights, deformBase, eyePartY, eyePartAlpha,
     handWeights, handFrame, deformHand, TASSELS } = engine;
   const { Renderer, buildGrid } = createRenderer(engine, rig);
-  const { Physics } = createPhysics(engine, rig);
   const { createSprites } = createSpriteModule(engine, rig);
   const base = (options.assetsBase ?? '/miko-qipao/built/').replace(/\/?$/, '/');
   const asset = (name, build) => {
@@ -134,36 +132,26 @@ export async function createMeshAvatarImpl(canvas, options) {
   for (let i = 0; i < handMesh.rest.length / 2; i++) handW.push(handWeights(handMesh.rest[i * 2], handMesh.rest[i * 2 + 1]));
   if (rig.hand) R.addLayer('hand', imgs.hand, handMesh);
 
-  const physics = new Physics();
-  const motion = new Motion(rig.view.gazeCenter ?? [rig.head.cx, rig.head.cy]);
+  const sim = createAvatarSimulation(rig, engine, { seed: options.seed, sprites: sprites !== null, preserveMouthForm: options.preserveMouthForm });
+  const { motion, physics } = sim;
   const listeners = new Set();
   motion.onMotion = id => { for (const fn of listeners) fn(id); };
-
-  let parameters = {}, parameterWeight = 1, lastParameters = {};
   const tmp = [0, 0];
-  function updateParameters(dt) {
-    const P = { ...motion.update(dt) };
-    for (const [key, value] of Object.entries(parameters)) P[key] = parameterWeight === 1 ? value : (P[key] ?? 0) + (value - (P[key] ?? 0)) * parameterWeight;
-    // Speech owns the mouth while active; explicit pose sliders still own all other parameters.
-    if (motion.lipOpen !== null) {
-      P.mouthOpen = motion.P.mouthOpen;
-      if (!options.preserveMouthForm || parameters.mouthForm === undefined) P.mouthForm = motion.P.mouthForm;
-    }
-    lastParameters = P;
-    return P;
-  }
-  function tick(dt) {
-    const P = updateParameters(dt);
-    const phys = physics.step(P, dt);
+
+  // with drawn eye sprites the layered eye is only ever shown exactly as drawn: moving the
+  // cut-out lash leaves seams at its edges
+  const eyeOpenFor = v => (sprites ? 1 : v);
+  // One fixed step of the simulation: parameters, physics and sprite frame state. With `draw`
+  // false nothing is deformed or drawn (simulate-only stepping for checkpoints and seeking).
+  function step(dt, draw = true) {
+    const { P, phys, sprite } = sim.step(dt);
+    if (!draw) return;
 
     const bp = baseMesh.pos, br = baseMesh.rest;
     for (let i = 0; i < baseW.length; i++) {
       deformBase(br[i * 2], br[i * 2 + 1], baseW[i], P, phys, tmp);
       bp[i * 2] = tmp[0]; bp[i * 2 + 1] = tmp[1];
     }
-    // with drawn eye sprites the layered eye is only ever shown exactly as drawn: moving the
-    // cut-out lash leaves seams at its edges
-    const eyeOpenFor = v => (sprites ? 1 : v);
     for (const ep of eyeParts) {
       const open = eyeOpenFor(ep.eye === 0 ? P.eyeROpen : P.eyeLOpen);
       const smile = ep.eye === 0 ? P.eyeSmile : (P.eyeSmileL ?? P.eyeSmile);
@@ -175,7 +163,7 @@ export async function createMeshAvatarImpl(canvas, options) {
         o[k * 2] = tmp[0]; o[k * 2 + 1] = tmp[1];
       }
     }
-    const cover = sprites?.update(P, phys, dt);
+    const cover = sprite && sprites?.apply(sprite, P, phys);
     if (cover) for (const ep of eyeParts) if (cover.eyes[ep.eye]) ep.layer.alpha = 0;
     const hp = handMesh.pos, hr = handMesh.rest, HF = handFrame(P);
     for (let i = 0; i < handW.length; i++) {
@@ -183,7 +171,10 @@ export async function createMeshAvatarImpl(canvas, options) {
       hp[i * 2] = tmp[0]; hp[i * 2 + 1] = tmp[1];
     }
     physics.chains.forEach((ch, k) => deformTassel(ch, tassels[k].mesh));
+    drawFrame(P);
+  }
 
+  function drawFrame(P) {
     const ball = 7; // px of iris travel
     R.draw({
       eyes: [
@@ -198,11 +189,12 @@ export async function createMeshAvatarImpl(canvas, options) {
 
   // `manual: true` runs no animation loop: the caller advances time with advance()
   // (offline video rendering, one call per frame)
+  // The interactive rig-editor preview runs on display time; Episodes never use this loop.
   let raf = 0, last = performance.now(), destroyed = false;
   const frame = now => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    tick(dt);
+    step(dt);
     raf = requestAnimationFrame(frame);
   };
   if (!options.manual) raf = requestAnimationFrame(frame);
@@ -214,8 +206,8 @@ export async function createMeshAvatarImpl(canvas, options) {
 
   return {
     motions: motionList,
-    setParameters(values, weight = 1) { parameters = { ...values }; parameterWeight = Math.min(1, Math.max(0, Number(weight) || 0)); },
-    getParameters() { return { ...lastParameters }; },
+    setParameters(values, weight = 1) { sim.setParameters(values, weight); },
+    getParameters() { return sim.getParameters(); },
     /** 0..1 loudness of the voice being played (e.g. normalised RMS). */
     setVoiceLevel(v) { motion.setVoiceLevel(v); },
     /** true while TTS audio is playing: idle motions pause and the head nods along. */
@@ -237,14 +229,23 @@ export async function createMeshAvatarImpl(canvas, options) {
     setSwayGain(g) { physics.gain = g; },
     /** Called with the motion id when a motion starts and with null when it ends. */
     onMotion(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    /** Advance the simulation by `sec` and draw (for tests / hidden tabs). */
+    /** Advance the simulation by `sec` in fixed steps of 1/fps and draw the last one. */
     advance(sec, fps = 60) {
       if (destroyed) return;
-      if (sec === 0) tick(0);
-      else for (let i = 0; i < Math.round(sec * fps); i++) tick(1 / fps);
+      if (sec === 0) { step(0); return; }
+      const n = Math.round(sec * fps);
+      for (let i = 0; i < n; i++) step(1 / fps, i === n - 1);
     },
+    /** Step `frames` fixed steps of 1/fps without deforming or drawing. */
+    simulate(frames, fps = 30) {
+      if (destroyed) return;
+      for (let i = 0; i < frames; i++) step(1 / fps, false);
+    },
+    /** Snapshot of everything that evolves over time (brain, physics, sprite frames). */
+    getState() { return sim.getState(); },
+    setState(state) { sim.setState(state); },
     /** Update motion and lip sync without drawing a hidden preview. */
-    advanceParameters(sec) { if (!destroyed) updateParameters(sec); },
+    advanceParameters(sec) { if (!destroyed) sim.updateParameters(sec); },
     destroy() {
       if (destroyed) return;
       destroyed = true;
