@@ -84,6 +84,8 @@
 .episode-bar .spacer { flex: 1; }
 .save-status { color: var(--muted); font-size: 12px; }
 .save-status.error { color: #ffb3bb; }
+/* the rig editor's global style.css also styles .error; a long message is cut, its title has all of it */
+.episode-page .save-status.error { background: none; padding: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 46ch; }
 .episode-page button.primary { background: #3d5bd9; border-color: #4f6cf0; }
 .episode-page button.danger { border-color: #7a3a42; color: #ffc2c8; margin-top: 8px; }
 .episode-page button.on { background: #3d5bd9; }
