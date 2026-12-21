@@ -60,7 +60,7 @@ const SPRINGS = {
 };
 
 // fields that belong to the owner of a Motion, never to its snapshots
-const OWNED = new Set(['onMotion', 'plan']);
+const OWNED = new Set(['onMotion', 'plan', 'lip']);
 const HEAD_TRACKS = /^angle[XYZ]$/;
 
 export class Motion {
@@ -102,6 +102,7 @@ export class Motion {
     this.lastAuto = null;
     this.onMotion = null;          // UI callback (id or null)
     this.plan = null;              // behavior plan (Episodes): replaces every random draw
+    this.lip = null;               // Episode lip sync for this frame: { open, form, weight } (src/lipsync/mouth.ts)
     this.frame = -1;               // index of the frame the last update() produced
   }
 
@@ -109,6 +110,8 @@ export class Motion {
 
   /** Drive automatic behavior from a precomputed plan (see src/behavior/plan.ts); the next update() produces `startFrame`. */
   setPlan(plan, startFrame = 0) { this.plan = plan; this.frame = startFrame - 1; }
+  /** Sets the Episode lip sync for the next update(); the owner sets it every frame (null = none). */
+  setLip(lip) { this.lip = lip; }
 
   /** Everything that evolves over time, as plain data (for checkpoints). */
   getState() {
@@ -424,6 +427,12 @@ export class Motion {
       out.mouthOpen = Math.max(out.mouthOpen * 0.3, this.lipOpen);
       // while talking the voice decides the vowel; the expression's form would shift it
       out.mouthForm = clamp(this.lipForm, -1, 1);
+    }
+    if (this.lip) {
+      // lip sync owns the mouth by its weight (0 inside Mute-mouth ranges, where face tracks rule)
+      const { open, form, weight } = this.lip;
+      out.mouthOpen += (Math.max(out.mouthOpen * 0.3, open) - out.mouthOpen) * weight;
+      out.mouthForm += (clamp(form, -1, 1) - out.mouthForm) * weight;
     }
     this.P = out;
     return out;
