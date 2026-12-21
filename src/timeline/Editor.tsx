@@ -10,6 +10,8 @@ import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
 import { ShortMenu } from './ShortMenu';
+import { StageOverlay } from './StageOverlay';
+import { LayoutMenu } from './LayoutMenu';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -124,6 +126,8 @@ export function Editor({ data }: { data: EpisodeData }) {
   // ---- preview and its audio clock (spec §9) ----
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const { preview: player, audio, status: previewStatus } = usePreview(canvas, data, episode);
+  // a Layout drag draws its draft until the committed Episode reaches the preview (after setSource)
+  useEffect(() => { player?.setDrawOverride(null); }, [player, episode]);
   /** The playing rate, for seeks made during playback. */
   const playing = useRef(0);
   /** Moves the playhead; during playback the clock (and the audio) carry on from there. */
@@ -400,6 +404,7 @@ export function Editor({ data }: { data: EpisodeData }) {
       <h1>{id}</h1>
       <span className="muted">{episode.width}×{episode.height} · {timecode(length)}</span>
       <span className="spacer" />
+      <LayoutMenu episode={episode} editable={editable} commit={commit} />
       <RenderMenu episodeId={id} episode={doc} marks={marks} editable={editable} token={() => lockRef.current.token()} />
       <span className={`save-status${saveState.kind === 'error' ? ' error' : ''}`} data-testid="save-status">{status}</span>
       <button type="button" onClick={undo} disabled={!editable || !history.current.canUndo} aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
@@ -419,6 +424,7 @@ export function Editor({ data }: { data: EpisodeData }) {
     <section className="preview-area" aria-label="Preview">
       <div className="stage" style={{ aspectRatio: `${episode.width} / ${episode.height}` }} data-testid="stage">
         <canvas ref={setCanvas} className="preview-canvas" data-testid="preview-canvas" />
+        {rate === 0 && <StageOverlay episode={episode} player={player} frame={playhead} editable={editable} target={target} onTarget={setTarget} commit={commit} />}
         <span className="stage-time">{timecode(playhead)}</span>
         {previewStatus.simulating && <span className="stage-hint" data-testid="simulating">Simulating…</span>}
         {previewStatus.dropping && <span className="stage-hint warn" data-testid="dropping">dropping frames</span>}

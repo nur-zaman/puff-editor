@@ -10,6 +10,8 @@ import { createMediaPool, type MediaPool } from '../media/decoder';
 import { CHECKPOINT_EVERY, CheckpointStore, checkpointValid, invalidation, type Cutoff } from '../scene/checkpoints';
 import { poseKey, SceneSim, type AvatarState, type SceneSource } from '../scene/sim';
 import type { FromWorker, ToWorker } from '../scene/checkpoint.worker';
+import { avatarRect } from '../scene/layout';
+import type { Box, Episode } from '../episode/types';
 
 export type { Align };
 export interface PreviewSource extends SceneSource {
@@ -44,6 +46,10 @@ export class Preview {
   /** Edited Avatars that swap to the sim's runtime at the next refilled checkpoint boundary. */
   private pending = new Set<string>();
   private source: PreviewSource | null = null;
+  /** A Layout or Overlay box being dragged: drawn without touching the simulation (spec §8). */
+  private override: Episode | null = null;
+  /** What is drawn: the source's Episode, or the one with a drag in progress. */
+  private get scene(): Episode | null { return this.override ?? this.source?.episode ?? null; }
   private drawables = new Map<string, Promise<LoadedPose | null>>();
   private loaded = new Map<string, LoadedPose>();
   private pool: MediaPool | null = null;
@@ -273,19 +279,21 @@ export class Preview {
 
   /** The Background and Overlay quads at f (one fetch at a time: a decoder is sequential). */
   private async fetchClips(f: number) {
-    const src = this.source;
-    if (!src || !this.pool || !this.hasClips()) { this.clips = EMPTY; return; }
-    const e = src.episode;
+    let e = this.scene;
+    if (!e || !this.pool || !this.hasClips()) { this.clips = EMPTY; return; }
     // open video decoders ~2 s before their clips enter
     for (const c of [...e.background, ...e.overlays.flat()]) if (c.start > f && c.start <= f + PREROLL && e.media[c.media]) void this.pool.get(c.id, c.media, e.media[c.media]).catch(() => undefined);
     while (this.clipsBusy) await new Promise(done => setTimeout(done, 5));
     this.clipsBusy = true;
+    // waiters are released in any order: the latest drag draft is the one to fetch, not the one
+    // current when this call began
+    e = this.scene ?? e;
     try { this.clips = await clipQuadsAt(e, f, this.pool); this.clipFrame = f; } catch { this.clips = EMPTY; } finally { this.clipsBusy = false; }
   }
 
   private draw(frames: ReadonlyMap<string, AvatarFrame>, f: number) {
     if (this.destroyed) return;
-    const src = this.source!, e = src.episode;
+    const src = this.source!, e = this.scene!;
     const s = this.size.width / e.width;
     const scale = (q: Quad): Quad => ({ ...q, x: q.x * s, y: q.y * s, w: q.w * s, h: q.h * s });
     const avatars = avatarDraws(e, frames, (id, c, p) => this.drawable(id, c, p), src.align, this.size.width, this.size.height, s);
@@ -294,9 +302,40 @@ export class Preview {
     this.comp.present();
     this.drawn = f;
     this.canvas.dataset.frame = String(f);
+    // the Layout handles follow paused draws (during playback they are hidden)
+    if (!this.playing) for (const fn of this.drawListeners) fn();
   }
 
   get drawnFrame() { return this.drawn; }
+
+  private drawListeners = new Set<() => void>();
+  /** Called after each paused draw; returns the unsubscribe. */
+  onDrawn(fn: () => void) { this.drawListeners.add(fn); return () => { this.drawListeners.delete(fn); }; }
+
+  /**
+   * Draws with these Layouts and Overlay boxes while a drag is in progress (null: the source's
+   * again). Only drawing changes, so a paused frame redraws at once without simulating.
+   */
+  setDrawOverride(episode: Episode | null) {
+    if (episode === this.override) return;
+    this.override = episode;
+    if (this.playing || this.drawn < 0) return;
+    const f = this.drawn, token = this.showToken;
+    void this.fetchClips(f).then(() => { if (!this.playing && !this.destroyed && token === this.showToken && this.drawn === f) this.draw(this.out, f); });
+  }
+
+  /** Where each Avatar's art is in Episode px (its strongest visible Pose; the initial one before any frame). */
+  avatarRects(): { id: string; rect: Box }[] {
+    const src = this.source, e = this.scene;
+    if (!src || !e) return [];
+    return e.avatars.flatMap(a => {
+      const visible = this.out.get(a.id)?.visible ?? [];
+      const poseId = visible.length ? visible.reduce((x, y) => y.weight > x.weight ? y : x).poseId : a.initialPoseId;
+      const key = poseKey(a.characterId, poseId), rig = src.poses[key]?.rig, align = src.align[key];
+      if (!rig || !align) return [];
+      return [{ id: a.id, rect: avatarRect(a.layout, { width: rig.image.width, height: rig.image.height, anchor: align.anchor, alignScale: align.scale }) }];
+    });
+  }
 
   destroy() {
     this.destroyed = true;
