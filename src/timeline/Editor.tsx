@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as Re
 import { useLock } from '../app/lock';
 import { Link } from '../app/router';
 import { resolvePoses } from '../avatar/poses';
+import { autoLevelGain, applyAutoLevel } from '../audio/level';
+import { addAvatar, addMedia, removeAvatar, removeMedia, replaceSpeaker } from '../episode/avatars';
 import { EpisodeHistory } from '../episode/history';
-import type { Episode } from '../episode/types';
+import type { Episode, MediaEntry } from '../episode/types';
 import { FPS } from '../episode/types';
 import { usePreview } from '../preview/usePreview';
 import { RenderMenu } from './RenderMenu';
@@ -14,7 +16,9 @@ import { saveStatus } from './save-status';
 import { ShortMenu } from './ShortMenu';
 import { StageOverlay } from './StageOverlay';
 import { LayoutMenu } from './LayoutMenu';
-import { builtInPresets } from '../scene/layout';
+import { builtInPresets, placeNewAvatar } from '../scene/layout';
+import { AddAvatarDialog, type AddAvatarChoice, type SpeakerPick } from './AddAvatarDialog';
+import { guessKind, importFile } from './import';
 import { Overview, type OverviewTrack } from './canvas';
 import { avatarNames, derive, loadAutosave, type EpisodeData } from './data';
 import { avatarColor } from './draw';
@@ -24,7 +28,7 @@ import {
 } from './edit';
 import { Inspector } from './Inspector';
 import { editPoints, GROUPS, itemTicks, stepEditPoint, type GroupKind, type LaneRow } from './lanes';
-import { ITEM_LABEL, LANES_FOR, MOTION_KINDS, Palette, readDrop, type PaletteItem } from './Palette';
+import { ITEM_LABEL, LANES_FOR, MOTION_KINDS, Palette, readDrop, type PaletteItem, type Upload } from './Palette';
 import { HEADER_WIDTH, Timeline, type GestureMode, type Interact, type Selection } from './Timeline';
 import { clampView, fitView, timecode, TIMECODE_HELP, xToFrame, zoomAround, type View } from './view';
 
@@ -36,7 +40,11 @@ interface MenuItem { label: string; disabled?: boolean; run: () => void }
 
 interface Gesture { ref: ItemRef; mode: GestureMode; x0: number; base: Episode; span: { start: number; end: number }; moved: boolean; result: Episode | null }
 
-export function Editor({ data }: { data: EpisodeData }) {
+export function Editor({ data, onDocument }: {
+  data: EpisodeData;
+  /** Each document the editor shows, so the page loads the Characters and caches it needs (ADR 0008) */
+  onDocument?: (doc: Episode) => void;
+}) {
   const id = data.id;
   // ---- document, undo, save ----
   const history = useRef<EpisodeHistory | null>(null);
@@ -67,6 +75,7 @@ export function Editor({ data }: { data: EpisodeData }) {
   }, [editable]);
   const undo = () => { if (!editable) return; gesture.current = null; setPreview(null); setDoc(history.current!.undo()); };
   const redo = () => { if (!editable) return; gesture.current = null; setPreview(null); setDoc(history.current!.redo()); };
+  useEffect(() => { onDocument?.(doc); }, [doc, onDocument]);
   const put = useCallback(async (path: string, ep: Episode) => {
     const r = await fetch(`/api/episodes/${encodeURIComponent(id)}${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Lock-Token': lockRef.current.token() ?? '' }, body: JSON.stringify({ episode: ep }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status} ${r.statusText}`);
@@ -235,6 +244,110 @@ export function Editor({ data }: { data: EpisodeData }) {
   };
   const ADD_FOR: Record<GroupKind, AddKind | null> = { voice: null, lipsync: null, motions: 'motion', expressions: 'expression', pose: 'pose', mute: 'mute', overlays: 'overlay', background: 'background' };
 
+  // ---- Media import and Avatars (ADR 0008) ----
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  /** Uploads one file (progress in the palette); null when it failed, with the reason as a hint. */
+  const upload = useCallback(async (file: File): Promise<MediaEntry | null> => {
+    const uid = `${Date.now()}-${Math.random()}`;
+    setUploads(u => [...u, { id: uid, name: file.name, progress: 0 }]);
+    try { return await importFile(id, file, lockRef.current.token(), p => setUploads(u => u.map(x => x.id === uid ? { ...x, progress: p } : x))); }
+    catch (e) { setHint(e instanceof Error ? e.message : String(e)); return null; }
+    finally { setUploads(u => u.filter(x => x.id !== uid)); }
+  }, [id]);
+  /** The document as it is now, for commits made after an upload finishes. */
+  const present = () => history.current!.present;
+  /** Import… or a drop on the palette: each file becomes a media entry, one undo step per file. */
+  const importFiles = async (files: File[]) => {
+    if (!editable) { setHint('This tab is read-only.'); return; }
+    for (const file of files) {
+      const entry = await upload(file);
+      if (!entry) continue;
+      const { episode: next } = addMedia(present(), entry);
+      if (next === present()) { setHint(`${file.name} is already imported.`); continue; }
+      commit(next);
+      setHint(entry.kind === 'audio' ? `Imported ${file.name}: choose it as a Speaker track in Add Avatar.` : `Imported ${file.name}: drag it onto a Background or Overlay lane.`);
+    }
+  };
+  /** A file dropped on a lane: an image or video is imported and placed where it lands, as one step. */
+  const dropFiles = async (files: File[], row: LaneRow, frame: number) => {
+    if (!editable) { setHint('This tab is read-only.'); return; }
+    if (row.group === 'voice' || row.group === 'lipsync') { setHint('A recording becomes an Avatar\'s Speaker track: use Add Avatar.'); return; }
+    if (row.group !== 'background' && row.group !== 'overlays') { setHint('Drop images or video on the Background or Overlay lanes, or on the palette to import them.'); return; }
+    const file = files[0];
+    if (guessKind(file) === 'audio') { setHint('A recording becomes an Avatar\'s Speaker track: import it from the palette, then use Add Avatar.'); return; }
+    const entry = await upload(file);
+    if (!entry) return;
+    const { episode: withMedia, key } = addMedia(present(), entry);
+    if (entry.kind === 'audio') {
+      commit(withMedia);
+      setHint(`${file.name} is a recording: it was imported, and Add Avatar can use it as a Speaker track.`);
+      return;
+    }
+    apply(addClip(withMedia, row.group === 'overlays' ? { kind: 'overlay', lane: row.lane ?? 0 } : { kind: 'background' }, key, frame));
+  };
+  /** Gains to set when a new Speaker track's loudness arrives: Avatar id → the step to fold it into. */
+  const pendingLevel = useRef(new Map<string, Episode>());
+  const addAvatarFrom = (c: AddAvatarChoice) => {
+    if (!editable) { setHint('This tab is read-only.'); return; }
+    const base = present();
+    const rects = player?.avatarRects() ?? [];
+    const layout = placeNewAvatar(base.avatars.map(a => ({ x: a.layout.x, rect: rects.find(r => r.id === a.id)?.rect ?? null })), c.art, base.width, base.height);
+    const result = addAvatar(base, { characterId: c.characterId, poseId: c.poseId, speaker: c.speaker, layout, name: c.name && c.name !== c.characterName ? c.name : undefined });
+    if (result.error !== undefined) { setHint(result.error); return; }
+    commit(result.episode);
+    const added = present();
+    pendingLevel.current.set(result.id, added);
+    setTarget(added.avatars.findIndex(a => a.id === result.id));
+    setSelection(null);
+    setAddOpen(false);
+  };
+  const removeAvatarById = (avatarId: string) => {
+    if (!editable) return;
+    const base = present(), name = names[avatarId] ?? avatarId;
+    const next = removeAvatar(base, avatarId);
+    if (next === base) return;
+    commit(next);
+    setSelection(null);
+    setTarget(t => Math.max(0, Math.min(t, next.avatars.length - 1)));
+    setHint(`Removed ${name}. Ctrl+Z to undo.`);
+  };
+  const replaceRecording = (avatarId: string, pick: SpeakerPick) => {
+    if (!editable) return;
+    const base = present();
+    const result = replaceSpeaker(base, avatarId, pick);
+    if (result.error !== undefined) { setHint(result.error); return; }
+    if (result.episode === base) return;
+    commit(result.episode);
+    const now = present();
+    if (!now.avatars.find(a => a.id === avatarId)?.speaker.volumeSetByHand) pendingLevel.current.set(avatarId, now);
+    if (result.lengthChanged) setHint(`The new recording is a different length: check ${names[avatarId] ?? 'the Avatar'}'s Mute-mouth ranges and markers.`);
+  };
+  const removeMediaKey = (key: string) => {
+    if (!editable) return;
+    const result = removeMedia(present(), key, names);
+    if (result.error !== undefined) { setHint(result.error); return; }
+    commit(result.episode);
+  };
+  // auto-level (spec §10) once a new Speaker track's loudness is there: folded into the add's undo
+  // step while that is still the latest, else a step of its own; a gain set by hand is left alone
+  useEffect(() => {
+    if (preview || !editable || !pendingLevel.current.size) return;
+    for (const [avatarId, since] of [...pendingLevel.current]) {
+      const now = history.current!.present;
+      if (now !== doc) return;
+      const i = now.avatars.findIndex(a => a.id === avatarId);
+      if (i < 0) continue;
+      const sha = now.media[now.avatars[i].speaker.media]?.sha256;
+      const levels = sha ? data.caches[sha]?.loudness?.db : null;
+      if (!levels) continue;
+      pendingLevel.current.delete(avatarId);
+      const gain = autoLevelGain(levels, derived.talking[i] ?? []);
+      const next = applyAutoLevel(now, { [avatarId]: gain });
+      if (next !== now) setDoc(history.current!.amend(next, since));
+    }
+  }, [doc, data.caches, derived, preview, editable]);
+
   // ---- gestures: drag to move, edges to resize; one undo step on release ----
   const live = useRef({ view, playhead, marks, doc });
   live.current = { view, playhead, marks, doc };
@@ -301,7 +414,9 @@ export function Editor({ data }: { data: EpisodeData }) {
     laneMenu(e: ReactMouseEvent, row: LaneRow, frame: number) {
       const where = { avatarId: row.avatarId, lane: row.lane };
       const noAvatar = !row.avatarId && !targetAvatar;
+      const owner = row.avatarId;
       setMenu({ x: e.clientX, y: e.clientY, items: [
+        ...(owner ? [{ label: `Remove ${names[owner] ?? 'Avatar'}`, disabled: !editable, run: () => removeAvatarById(owner) }] : []),
         { label: 'Motion', disabled: !editable || noAvatar, run: () => add('motion', where, frame) },
         { label: 'Expression range', disabled: !editable || noAvatar, run: () => add('expression', where, frame) },
         { label: 'Pose switch to the next Pose', disabled: !editable || noAvatar, run: () => add('pose', where, frame) },
@@ -312,6 +427,7 @@ export function Editor({ data }: { data: EpisodeData }) {
     },
     laneDrop(e: ReactDragEvent, row: LaneRow, frame: number) {
       const item = readDrop(e);
+      if (!item && e.dataTransfer.files.length) { void dropFiles(Array.from(e.dataTransfer.files), row, frame); return; }
       if (!item) return;
       dropItem(item, row, frame);
     },
@@ -430,6 +546,8 @@ export function Editor({ data }: { data: EpisodeData }) {
       <h1>{id}</h1>
       <span className="muted" title={`Frame size · length in ${TIMECODE_HELP}`}>{episode.width}×{episode.height} · {timecode(length)}</span>
       <span className="spacer" />
+      <button type="button" onClick={() => setAddOpen(true)} disabled={!editable} data-testid="add-avatar"
+        title={editable ? 'Add an Avatar: a Character, its Pose and its recording' : 'This tab is read-only.'}>Add Avatar…</button>
       <LayoutMenu episode={episode} editable={editable} commit={commit} builtIns={() => builtInPresets(episode, player?.avatarRects() ?? [])} />
       <RenderMenu episodeId={id} episode={doc} marks={marks} editable={editable} token={() => lockRef.current.token()} />
       <span className={`save-status${status.error ? ' error' : ''}`} data-testid="save-status" role={status.error ? 'alert' : undefined} title={status.error ? status.text : undefined}>{status.text}</span>
@@ -446,7 +564,8 @@ export function Editor({ data }: { data: EpisodeData }) {
       <button type="button" onClick={() => void restoreAutosave()}>Restore it</button>
       <button type="button" onClick={() => setOfferAutosave(false)}>Keep the saved Episode</button>
     </div>}
-    <Palette episode={episode} data={data} names={names} editable={editable} onAdd={addFromPalette} />
+    <Palette episode={episode} data={data} names={names} editable={editable} onAdd={addFromPalette}
+      onImport={files => void importFiles(files)} onRemoveMedia={removeMediaKey} uploads={uploads} />
     <section className="preview-area" aria-label="Preview">
       <div className="stage" style={{ aspectRatio: `${episode.width} / ${episode.height}` }} data-testid="stage">
         <canvas ref={setCanvas} className="preview-canvas" data-testid="preview-canvas" />
@@ -480,9 +599,15 @@ export function Editor({ data }: { data: EpisodeData }) {
       </div>
       <Timeline data={data} episode={episode} derived={derived} view={view} playhead={playhead} marks={marks} collapsed={collapsed} names={names}
         selection={selection} interact={interact} onToggle={toggle} onSeek={seek} onWheel={onWheel} />
+      {doc.avatars.length === 0 && <div className="empty-cta" data-testid="empty-cta">
+        <p>Add an Avatar to start: a Character, a Pose and its recording.</p>
+        <button type="button" className="primary" disabled={!editable} onClick={() => setAddOpen(true)}>Add Avatar…</button>
+      </div>}
     </main>
     <Inspector episode={episode} data={data} derived={derived} names={names} selection={selection} targetId={targetAvatar?.id ?? null} editable={editable}
-      commit={commit} preview={setPreview} hint={setHint} onDelete={remove} />
+      commit={commit} preview={setPreview} hint={setHint} onDelete={remove}
+      onRemoveAvatar={removeAvatarById} onReplaceRecording={replaceRecording} importAudio={upload} />
+    {addOpen && <AddAvatarDialog episode={doc} importAudio={upload} onAdd={addAvatarFrom} onClose={() => setAddOpen(false)} />}
     {menu && <div className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }} data-testid="context-menu">
       {menu.items.map(item => <button key={item.label} type="button" role="menuitem" disabled={item.disabled} onClick={() => { setMenu(null); item.run(); }}>{item.label}</button>)}
     </div>}

@@ -4,8 +4,10 @@
 import { MAX_SCALE, MIN_SCALE } from '../scene/layout';
 import { useEffect, useState, type ReactNode } from 'react';
 import { autoLevelGain, applyAutoLevel } from '../audio/level';
+import { renameAvatar } from '../episode/avatars';
 import { updateAvatar } from '../episode/edits';
-import type { Avatar, Box, Episode, Gate, OverlayClip } from '../episode/types';
+import type { Avatar, Box, Episode, Gate, MediaEntry, OverlayClip } from '../episode/types';
+import { SpeakerField, type SpeakerPick } from './AddAvatarDialog';
 import type { Derived, EpisodeData } from './data';
 import { itemSpan, updateItem, type ItemRef } from './edit';
 import { EXPRESSION_NAMES, MOTION_KINDS } from './Palette';
@@ -16,6 +18,35 @@ export interface InspectorProps {
   selection: ItemRef | null; targetId: string | null; editable: boolean;
   commit: (next: Episode) => void; preview: (next: Episode | null) => void; hint: (text: string) => void;
   onDelete: (ref: ItemRef) => void;
+  /** Remove Avatar: one undo step, no confirmation (Ctrl+Z restores it) */
+  onRemoveAvatar?: (avatarId: string) => void;
+  onReplaceRecording?: (avatarId: string, pick: SpeakerPick) => void;
+  importAudio?: (file: File) => Promise<MediaEntry | null>;
+}
+
+/** Text that commits on Enter or blur (one undo step). */
+function TextField({ label, value, placeholder, onCommit, disabled }: { label: string; value: string; placeholder?: string; onCommit: (v: string) => void; disabled?: boolean }) {
+  const [text, setText] = useState(value);
+  useEffect(() => { setText(value); }, [value]);
+  const commit = () => { if (text.trim() !== value) onCommit(text); else setText(value); };
+  return <label className="field"><span>{label}</span>
+    <input aria-label={label} value={text} placeholder={placeholder} disabled={disabled} onChange={e => setText(e.target.value)} onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') setText(value); }} /></label>;
+}
+
+/** Replace recording…: pick or import another recording for the Avatar's Speaker track. */
+function ReplaceRecording({ episode, avatar, editable, onReplace, importAudio }: { episode: Episode; avatar: Avatar; editable: boolean; onReplace: (pick: SpeakerPick) => void; importAudio: (file: File) => Promise<MediaEntry | null> }) {
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState<SpeakerPick | null>(null);
+  const [pending, setPending] = useState<MediaEntry[]>([]);
+  useEffect(() => { setOpen(false); setPick(null); setPending([]); }, [avatar.id]);
+  if (!open) return <button type="button" disabled={!editable} onClick={() => setOpen(true)}>Replace recording…</button>;
+  return <div className="replace-recording" data-testid="replace-recording">
+    <SpeakerField episode={episode} value={pick} onChange={setPick} label="New recording" pending={pending} exclude={avatar.speaker.media}
+      importAudio={async f => { const m = await importAudio(f); if (m) setPending(p => [...p, m]); return m; }} />
+    <button type="button" className="primary" disabled={!pick} onClick={() => { if (pick) { onReplace(pick); setOpen(false); setPick(null); } }}>Replace</button>
+    <button type="button" onClick={() => setOpen(false)}>Cancel</button>
+  </div>;
 }
 
 /** A number that commits on Enter or blur (one undo step), not on every keystroke. */
@@ -132,7 +163,7 @@ function BoxFields({ box, media, editable, onChange }: { box: Box; media?: { wid
   </>;
 }
 
-function AvatarFields({ episode, data, derived, names, editable, commit, hint, avatar }: InspectorProps & { avatar: Avatar }) {
+function AvatarFields({ episode, data, derived, names, editable, commit, hint, avatar, onRemoveAvatar, onReplaceRecording, importAudio }: InspectorProps & { avatar: Avatar }) {
   const change = (f: (a: Avatar) => Avatar) => commit(updateAvatar(episode, avatar.id, f));
   const index = episode.avatars.indexOf(avatar);
   const relevel = () => {
@@ -144,6 +175,10 @@ function AvatarFields({ episode, data, derived, names, editable, commit, hint, a
   };
   return <section className="avatar-fields" data-testid="avatar-fields">
     <h3>Avatar · {names[avatar.id]}</h3>
+    <TextField label="Name" value={avatar.name ?? ''} placeholder={data.characters[avatar.characterId]?.name ?? avatar.characterId} disabled={!editable}
+      onCommit={v => commit(renameAvatar(episode, avatar.id, v))} />
+    <p className="muted small" data-testid="speaker-file-name">Speaker track: {episode.media[avatar.speaker.media]?.file.split('/').pop() ?? avatar.speaker.media}</p>
+    {onReplaceRecording && importAudio && <ReplaceRecording episode={episode} avatar={avatar} editable={editable} importAudio={importAudio} onReplace={pick => onReplaceRecording(avatar.id, pick)} />}
     <Toggle label="Idle motions" checked={avatar.idleMotions} disabled={!editable} onChange={v => change(a => ({ ...a, idleMotions: v }))} />
     <Toggle label="Listening reactions" checked={avatar.listeningReactions} disabled={!editable} onChange={v => change(a => ({ ...a, listeningReactions: v }))} />
     <NumberField label="Seed" value={avatar.seed} min={0} disabled={!editable} onCommit={n => change(a => ({ ...a, seed: Math.round(n) }))}
@@ -161,6 +196,7 @@ function AvatarFields({ episode, data, derived, names, editable, commit, hint, a
       <Toggle label="Flip" checked={avatar.layout.flip} disabled={!editable} onChange={v => change(a => ({ ...a, layout: { ...a.layout, flip: v } }))} />
     </div>
     <p className="small"><a href={`/rig/${encodeURIComponent(avatar.characterId)}/${encodeURIComponent(avatar.initialPoseId)}`} target="_blank" rel="noreferrer">Edit Pose ↗</a></p>
+    {onRemoveAvatar && editable && <button type="button" className="danger" onClick={() => onRemoveAvatar(avatar.id)} title="Removes the Avatar with its markers and ranges (Ctrl+Z restores it)">Remove Avatar</button>}
   </section>;
 }
 

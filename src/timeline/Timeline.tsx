@@ -138,9 +138,17 @@ function LaneContent({ row, data, episode, derived, view, selection, interact }:
   switch (row.group) {
     case 'voice': {
       const sha = episode.media[avatar!.speaker.media]?.sha256;
-      return <WaveLane peaks={sha ? data.caches[sha]?.peaks ?? null : null} view={view} height={row.height} color={color} />;
+      const peaks = sha ? data.caches[sha]?.peaks ?? null : null;
+      // a recording imported a moment ago: its caches are still being made (ADR 0008)
+      return <>{!peaks && <span className="lane-note" data-testid="preparing">Preparing waveform…</span>}
+        <WaveLane peaks={peaks} view={view} height={row.height} color={color} /></>;
     }
-    case 'lipsync': return <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} />;
+    case 'lipsync': {
+      const sha = episode.media[avatar!.speaker.media]?.sha256;
+      const ready = !!(sha && data.caches[sha]?.lipsync);
+      return <>{!ready && <span className="lane-note" data-testid="preparing">Preparing lip sync…</span>}
+        <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} /></>;
+    }
     case 'motions': {
       const shown = avatar!.motions.filter(m => within(view, m.at, m.at)), widths = markerWidths(shown.map(m => m.at), view.pxPerFrame);
       return <>{shown.map((m, i) =>
