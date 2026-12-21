@@ -5,7 +5,7 @@ import { MAX_SCALE, MIN_SCALE } from '../scene/layout';
 import { useEffect, useState, type ReactNode } from 'react';
 import { autoLevelGain, applyAutoLevel } from '../audio/level';
 import { updateAvatar } from '../episode/edits';
-import type { Avatar, Episode, Gate } from '../episode/types';
+import type { Avatar, Box, Episode, Gate, OverlayClip } from '../episode/types';
 import type { Derived, EpisodeData } from './data';
 import { itemSpan, updateItem, type ItemRef } from './edit';
 import { EXPRESSION_NAMES, MOTION_KINDS } from './Palette';
@@ -19,8 +19,8 @@ export interface InspectorProps {
 }
 
 /** A number that commits on Enter or blur (one undo step), not on every keystroke. */
-function NumberField({ label, value, onCommit, step = 1, min, max, disabled, suffix }: {
-  label: string; value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; disabled?: boolean; suffix?: ReactNode;
+function NumberField({ label, ariaLabel, value, onCommit, step = 1, min, max, disabled, suffix }: {
+  label: string; ariaLabel?: string; value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; disabled?: boolean; suffix?: ReactNode;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
@@ -31,7 +31,7 @@ function NumberField({ label, value, onCommit, step = 1, min, max, disabled, suf
     if (clamped !== value) onCommit(clamped); else setText(String(value));
   };
   return <label className="field"><span>{label}</span>
-    <input type="number" aria-label={label} value={text} step={step} min={min} max={max} disabled={disabled}
+    <input type="number" aria-label={ariaLabel ?? label} value={text} step={step} min={min} max={max} disabled={disabled}
       onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setText(String(value)); }} />
     {suffix}</label>;
 }
@@ -73,6 +73,8 @@ function ItemFields({ episode, data, names, selection, editable, commit, onDelet
       <Toggle key="l" label="Loop" checked={clip.loop} disabled={!editable} onChange={v => set({ loop: v })} />);
     if ('placement' in clip) rows.push(<SelectField key="p" label="Placement" value={String(clip.placement)} disabled={!editable}
       options={[['above', 'above the Avatars'], ['behind', 'behind the Avatars'], ['cutaway', 'cutaway (full frame)']]} onChange={v => set({ placement: v })} />);
+    const box = 'placement' in clip && clip.placement !== 'cutaway' ? (clip as OverlayClip).box : undefined;
+    if (box) rows.push(<BoxFields key="box" box={box} media={episode.media[clip.media]} editable={editable} onChange={b => set({ box: b })} />);
   } else {
     const a = episode.avatars.find(x => x.id === selection.avatarId)!;
     if (selection.kind === 'motion') {
@@ -110,6 +112,24 @@ function ItemFields({ episode, data, names, selection, editable, commit, onDelet
     {rows}
     {editable && <button type="button" className="danger" onClick={() => onDelete(selection)}>Delete</button>}
   </section>;
+}
+
+/** An Overlay's box in output px (spec §2), like the Avatar's Layout fields; also dragged in the preview. */
+function BoxFields({ box, media, editable, onChange }: { box: Box; media?: { width?: number; height?: number }; editable: boolean; onChange: (b: Box) => void }) {
+  const field = (key: keyof Box, label: string, min?: number) => <NumberField label={label} ariaLabel={`Box ${label}`} value={box[key]} min={min} disabled={!editable}
+    onCommit={n => onChange({ ...box, [key]: Math.max(min ?? -Infinity, Math.round(n)) })} />;
+  const aspect = media?.width && media.height ? media.width / media.height : null;
+  // keeps the width and the box's centre; the height follows the media's aspect ratio
+  const fit = () => { if (!aspect) return; const h = Math.max(1, Math.round(box.w / aspect)); onChange({ ...box, y: Math.round(box.y + (box.h - h) / 2), h }); };
+  const fitted = !aspect || Math.max(1, Math.round(box.w / aspect)) === box.h;
+  return <>
+    <h4 className="layout-fields-title">Box <span className="muted small">(px; drag in the preview)</span></h4>
+    <div className="layout-fields" data-testid="box-fields">
+      {field('x', 'X')}{field('y', 'Y')}{field('w', 'W', 1)}{field('h', 'H', 1)}
+      <button type="button" disabled={!editable || fitted} onClick={fit}
+        title={aspect ? 'Set the height from the width, keeping the centre' : 'The media’s size is not known'}>Fit to media aspect</button>
+    </div>
+  </>;
 }
 
 function AvatarFields({ episode, data, derived, names, editable, commit, hint, avatar }: InspectorProps & { avatar: Avatar }) {
