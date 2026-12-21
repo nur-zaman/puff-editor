@@ -59,6 +59,10 @@ const SPRINGS = {
   armAngle: [20, 0.85], handAngle: [30, 0.8],
 };
 
+// fields that belong to the owner of a Motion, never to its snapshots
+const OWNED = new Set(['onMotion', 'plan']);
+const HEAD_TRACKS = /^angle[XYZ]$/;
+
 export class Motion {
   /** @param {number[]} gazeCenter @param {{ seed?: number }} [options] */
   constructor(gazeCenter, { seed = 1 } = {}) {
@@ -97,23 +101,28 @@ export class Motion {
     this.nextIdle = 3;
     this.lastAuto = null;
     this.onMotion = null;          // UI callback (id or null)
+    this.plan = null;              // behavior plan (Episodes): replaces every random draw
+    this.frame = -1;               // index of the frame the last update() produced
   }
 
   setExpression(k) { this.expr = k; }
+
+  /** Drive automatic behavior from a precomputed plan (see src/behavior/plan.ts); the next update() produces `startFrame`. */
+  setPlan(plan, startFrame = 0) { this.plan = plan; this.frame = startFrame - 1; }
 
   /** Everything that evolves over time, as plain data (for checkpoints). */
   getState() {
     const state = {};
     // callbacks belong to whoever owns this instance, not to the snapshot
-    for (const [key, value] of Object.entries(this)) if (typeof value !== 'function' && key !== 'onMotion') state[key] = value;
+    for (const [key, value] of Object.entries(this)) if (typeof value !== 'function' && !OWNED.has(key)) state[key] = value;
     return structuredClone({ ...state, random: this.random.getState() });
   }
 
   /** @param {ReturnType<Motion['getState']>} state */
   setState(state) {
     const { random, ...rest } = structuredClone(state);
-    delete rest.onMotion;
-    for (const key of Object.keys(this)) if (typeof this[key] !== 'function' && key !== 'onMotion' && !(key in rest)) delete this[key];
+    for (const key of OWNED) delete rest[key];
+    for (const key of Object.keys(this)) if (typeof this[key] !== 'function' && !OWNED.has(key) && !(key in rest)) delete this[key];
     Object.assign(this, rest);
     this.random.setState(random);
   }
@@ -245,7 +254,9 @@ export class Motion {
 
   update(dt) {
     this.t += dt;
+    this.frame++;
     const t = this.t;
+    const plan = this.mode === 'auto' ? this.plan : null;
     const T = {};                  // targets
     for (const p of PARAMS) T[p.id] = p.def;
 
@@ -261,7 +272,12 @@ export class Motion {
       T.armAngle = fbm(t * 0.14, 6) * 5;
       T.handAngle = fbm(t * 0.21, 7) * 5;
       // glances
-      if (t > this.gaze.next) {
+      if (plan) {
+        [this.gaze.x, this.gaze.y] = plan.glance(this.frame);
+        // a listener turns its eyes and head toward the talker
+        const bias = plan.listenBias(this.frame);
+        if (bias !== null) { this.gaze.x = bias * 0.8; this.gaze.y = 0; T.angleX += bias * 12; }
+      } else if (t > this.gaze.next) {
         const r = this.random();
         this.gaze.x = r < 0.45 ? 0 : (this.random() * 2 - 1) * 0.8;
         this.gaze.y = r < 0.45 ? 0 : (this.random() * 2 - 1) * 0.5;
@@ -270,7 +286,7 @@ export class Motion {
       T.gazeX = this.gaze.x + T.angleX / 60;
       T.gazeY = this.gaze.y + T.angleY / 60;
       // occasional finger tapping on the chin
-      if (t > this.tap.next) { this.tap.until = t + 1.1; this.tap.next = t + 5 + this.random() * 6; }
+      if (!plan && t > this.tap.next) { this.tap.until = t + 1.1; this.tap.next = t + 5 + this.random() * 6; }
       // random playback: reactions every ~15-25 s, small idle motions every few seconds in between
       // while talking: no random motions, just nod along with the voice
       if (this.speaking) {
@@ -283,7 +299,7 @@ export class Motion {
         T.angleZ += fbm(t * 0.5, 12) * 4 * g;
       }
       if (!this.speaking && t > this.emotionUntil) { this.expr = 'normal'; this.emotionUntil = Infinity; }
-      if (this.speaking) { /* no random playback */ }
+      if (this.speaking || plan) { /* no random playback (a plan schedules its own) */ }
       else if (!this.play && this.autoMotion && t > this.nextAuto) {
         this.playRandom(Object.keys(MOTIONS).filter(k => k !== 'surprise'));
         this.nextAuto = t + 15 + this.random() * 10;
@@ -303,20 +319,32 @@ export class Motion {
       T.handAngle = clamp(dx * 4, -5, 5);
     }
     if (this.mode !== 'manual') {
-      T.breath = this.breathValue(dt);
-      if (t < this.tap.until) T.fingerTap = Math.max(0, Math.sin((this.tap.until - t) * Math.PI * 3.6)) ** 2;
+      T.breath = plan ? plan.breath(this.frame) : this.breathValue(dt);
+      if (plan) T.fingerTap = plan.tap(this.frame);
+      else if (t < this.tap.until) T.fingerTap = Math.max(0, Math.sin((this.tap.until - t) * Math.PI * 3.6)) ** 2;
     }
 
     // motion: body/head tracks go into the targets, so the springs smooth them too
     let M = null, mw = 0;
+    if (plan) {
+      // the Motion playing is a pure function of the frame (manual markers and planned autos)
+      const pm = plan.motionAt(this.frame);
+      const was = this.play?.id ?? null;
+      this.play = pm && ALL_MOTIONS[pm.id] ? { id: pm.id, t: (this.frame - pm.start) / 30 - dt, gain: pm.gain, headOnly: pm.headOnly, noFace: pm.noFace } : null;
+      if ((this.play?.id ?? null) !== was) this.onMotion?.(this.play?.id ?? null);
+    }
     if (this.play) {
       const def = ALL_MOTIONS[this.play.id];
       this.play.t += dt;
       if (this.play.t >= def.dur) { this.play = null; this.onMotion?.(null); }
       else {
         M = {};
-        for (const [id, keys] of Object.entries(def.tracks))
-          M[id] = sampleTrack(keys, this.play.t) * (def.idle && IDLE_SCALED.test(id) ? IDLE_GAIN.amp : 1);
+        const gain = this.play.gain ?? 1;
+        for (const [id, keys] of Object.entries(def.tracks)) {
+          if (this.play.headOnly && !HEAD_TRACKS.test(id)) continue;
+          if (this.play.noFace && FACE_TRACKS.has(id)) continue;
+          M[id] = sampleTrack(keys, this.play.t) * (def.idle && IDLE_SCALED.test(id) ? IDLE_GAIN.amp : 1) * (ADDITIVE.has(id) ? gain : 1);
+        }
         mw = sstep(0, 0.15, this.play.t) * (1 - sstep(def.dur - 0.25, def.dur, this.play.t));
         for (const [id, v] of Object.entries(M)) {
           if (ADDITIVE.has(id)) T[id] += v;
@@ -363,7 +391,7 @@ export class Motion {
     }
     let blink = 1;
     if (this.mode !== 'manual') {
-      blink = this.blinkValue(dt);
+      blink = plan ? plan.blink(this.frame) : this.blinkValue(dt);
       out.eyeROpen = X.eyeOpen * blink;
       out.eyeLOpen = X.eyeOpenL * blink;
       out.eyeSmile = X.eyeSmile;
