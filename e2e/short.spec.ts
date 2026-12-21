@@ -1,5 +1,5 @@
 // Make short from range (spec §12): from the editor's In/Out to a new 1080×1920 Episode that opens
-// with both Avatars side by side.
+// with its Avatars stacked, one above the other (#78).
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -20,7 +20,7 @@ async function openEditor(page: Page, id: string) {
   await page.locator('.timeline-area').click({ position: { x: 5, y: 5 } });
 }
 
-test('Make short cuts [In, Out) into a new 1080×1920 Episode that opens with its Avatars side by side', async ({ page }) => {
+test('Make short cuts [In, Out) into a new 1080×1920 Episode that opens with its Avatars stacked (#78)', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1600, height: 1000 });
   seedEpisode(ID, -20, true);
@@ -35,6 +35,7 @@ test('Make short cuts [In, Out) into a new 1080×1920 Episode that opens with it
   await page.keyboard.press('o');
   await page.getByRole('button', { name: 'Make short…' }).click();
   await expect(page.getByRole('textbox', { name: 'Short name' })).toHaveValue(SHORT);
+  await expect(page.getByRole('combobox', { name: 'Framing' })).toHaveValue('stacked');
   await page.screenshot({ path: 'work/e2e-short-form.png' });
   await page.getByRole('form', { name: 'Make short' }).getByRole('button', { name: 'Make short' }).click();
   await expect(page.getByTestId('short-made')).toContainText(SHORT, { timeout: 60_000 });
@@ -44,7 +45,11 @@ test('Make short cuts [In, Out) into a new 1080×1920 Episode that opens with it
   expect(short.derivedFrom).toEqual({ episodeId: ID, inFrame: 60, outFrame: 360 });
   expect(short.behaviorOffsetFrames).toBe(60);
   expect(short.avatars.map(a => a.id)).toEqual(['host', 'guest']);
-  expect(short.avatars.map(a => a.layout.x)).toEqual([270, 810]);
+  // stacked: both centred, host in the top half, guest in the bottom half; stored rounded
+  expect(short.avatars.map(a => a.layout.x)).toEqual([540, 540]);
+  for (const a of short.avatars) expect(a.layout.scale).toBe(Math.round(a.layout.scale * 1000) / 1000);
+  expect(short.avatars[0].layout.y).toBeLessThanOrEqual(960);
+  expect(short.avatars[1].layout.y).toBeGreaterThan(960);
   expect(existsSync(path.join(W, 'episodes', SHORT, 'media/nur.wav'))).toBe(true);
   expect(existsSync(path.join(W, 'episodes', SHORT, 'media/logo.png'))).toBe(true);
 

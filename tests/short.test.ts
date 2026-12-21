@@ -1,6 +1,6 @@
 // Make short from range (spec §12): the pure cut of the timeline.
 import { describe, expect, it } from 'vitest';
-import { cutShort, refitBox, sideBySide, sliceCues } from '../src/episode/short';
+import { cutShort, refitBox, sideBySide, sliceCues, stacked, type ArtInfo, type ShortFraming } from '../src/episode/short';
 import { createEpisode } from '../src/episode/create';
 import { motionFrames } from '../src/behavior/plan';
 import { validateEpisode } from '../src/episode/validate';
@@ -42,7 +42,7 @@ function parent(): Episode {
 const IN = 1000, OUT = 1300;
 const speakers = { host: { key: 'host-short', entry: { file: 'media/host-short.wav', kind: 'audio' as const, sha256: 'hs', durationFrames: 300 } },
   guest: { key: 'guest-short', entry: { file: 'media/guest-short.wav', kind: 'audio' as const, sha256: 'gs', durationFrames: 300 } } };
-const cut = (e = parent()) => cutShort(e, { parentId: 'ep1', inFrame: IN, outFrame: OUT, speakers, noiseFloorDb: { host: -55.5 } });
+const cut = (e = parent(), framing?: ShortFraming, art?: (a: Avatar) => ArtInfo | null) => cutShort(e, { parentId: 'ep1', inFrame: IN, outFrame: OUT, speakers, noiseFloorDb: { host: -55.5 }, framing, art });
 
 describe('cutShort', () => {
   it('makes a valid 1080×1920 Episode shifted by −in, with derivedFrom, gate, seeds and behavior offset carried over', () => {
@@ -125,10 +125,35 @@ describe('cutShort', () => {
     expect(s.overlays[1][0].box).toBeUndefined();
   });
 
-  it('lays the Avatars side by side in their left-to-right order, keeping flips', () => {
+  it('stacks the Avatars by default, one row each, top to bottom in their left-to-right order, keeping flips (#78)', () => {
     const p = parent();
     [p.avatars[0].layout.x, p.avatars[1].layout.x] = [1500, 300];
     const [host, guest] = cut(p).avatars;
+    expect([guest.layout.x, host.layout.x]).toEqual([540, 540]);
+    // without art info each stands on its row's bottom edge, scaled by the row's height to the parent's
+    expect([guest.layout.y, host.layout.y]).toEqual([960, 1920]);
+    expect(host.layout.scale).toBe(Math.round(960 / 1080 * 1000) / 1000);
+    expect(guest.layout.flip).toBe(true);
+    expect(host.layout.flip).toBe(false);
+  });
+
+  it('stores the Layout rounded: whole pixels and a scale to 3 decimals (#78)', () => {
+    // the test workspace's art: 1086×1448, anchor bottom centre, parent scale 0.6
+    const art = { width: 1086, height: 1448, anchor: [543, 1448] as [number, number], alignScale: 1 };
+    for (const framing of ['stacked', 'side-by-side'] as const) for (const a of cut(parent(), framing, () => art).avatars) {
+      expect(Number.isInteger(a.layout.x) && Number.isInteger(a.layout.y)).toBe(true);
+      expect(a.layout.scale).toBe(Math.round(a.layout.scale * 1000) / 1000);
+    }
+    const [host, guest] = cut(parent(), 'stacked', () => art).avatars;
+    // each fills its 960 px row's height (the width allows 0.895)
+    expect(host.layout.scale).toBe(0.663);
+    expect([host.layout.y, guest.layout.y]).toEqual([960, 1920]);
+  });
+
+  it('lays the Avatars side by side in their left-to-right order on request, keeping flips', () => {
+    const p = parent();
+    [p.avatars[0].layout.x, p.avatars[1].layout.x] = [1500, 300];
+    const [host, guest] = cut(p, 'side-by-side').avatars;
     expect(guest.layout.x).toBeLessThan(host.layout.x);
     expect([guest.layout.x, host.layout.x]).toEqual([270, 810]);
     expect(guest.layout.flip).toBe(true);
@@ -165,6 +190,30 @@ describe('sideBySide', () => {
     expect(sideBySide([{ layout: { x: 0, y: 1080, scale: 0.7, flip: false }, art: small }], 1080, 1920)[0].scale).toBe(0.7);
     const out = sideBySide([{ layout: { x: 0, y: 1080, scale: 1, flip: false }, art: null }], 1080, 1920, 1920);
     expect(out[0]).toEqual({ x: 540, y: 1920, scale: 1080 / 1920, flip: false });
+  });
+});
+
+describe('stacked', () => {
+  const art = { width: 1000, height: 1254, anchor: [500, 1200] as [number, number], alignScale: 0.8 };
+  it("fills each row's height, or 90% of the width when that is smaller, standing the art on the row's bottom", () => {
+    const out = stacked([{ layout: { x: 0, y: 1080, scale: 0.3, flip: false }, art }, { layout: { x: 900, y: 1080, scale: 0.3, flip: true }, art }], 1080, 1920);
+    const scale = Math.min(1080 * 0.9 / (1000 * 0.8), 960 / (1254 * 0.8));
+    expect(out[0].scale).toBeCloseTo(scale, 6);
+    // grows past the parent scale
+    expect(out[0].scale).toBeGreaterThan(0.3);
+    expect(out.map(l => l.x)).toEqual([540, 540]);
+    for (const [i, l] of out.entries()) {
+      // art bottom on the row's bottom, art top at or below the row's top
+      expect(l.y + (1254 - 1200) * 0.8 * l.scale).toBeCloseTo(960 * (i + 1), 6);
+      expect(l.y - 1200 * 0.8 * l.scale).toBeGreaterThanOrEqual(960 * i - 1e-6);
+    }
+  });
+
+  it("frames one Avatar across the whole frame, never past the art's own pixels", () => {
+    const [one] = stacked([{ layout: { x: 0, y: 1080, scale: 1, flip: false }, art }], 1080, 1920);
+    expect(one.scale).toBeCloseTo(1080 * 0.9 / 800, 6);
+    const tiny = { width: 100, height: 120, anchor: [50, 120] as [number, number], alignScale: 1 };
+    expect(stacked([{ layout: { x: 0, y: 1080, scale: 1, flip: false }, art: tiny }], 1080, 1920)[0].scale).toBe(1);
   });
 });
 

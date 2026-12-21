@@ -93,7 +93,7 @@ export function StageOverlay({ episode, player, frame, editable, target, onTarge
             onClick={e => { e.stopPropagation(); commit(updateAvatar(episode, id, x => ({ ...x, layout: { ...x.layout, flip: !x.layout.flip } }))); }}>⇋</button>
           <span className="layout-handle" data-testid="layout-scale" aria-label={`Scale ${names[id] ?? id}`}
             onPointerDown={e => begin(e, { kind: 'scale', avatarId: id, w0: r.w, h0: r.h })} {...handlers} />
-          <span className="layout-readout">{Math.round(a.layout.x)}, {Math.round(a.layout.y)} · ×{a.layout.scale}{a.layout.flip ? ' · flipped' : ''}</span>
+          <span className="layout-readout">{Math.round(a.layout.x)}, {Math.round(a.layout.y)} · ×{a.layout.scale.toFixed(2)}{a.layout.flip ? ' · flipped' : ''}</span>
         </>}
       </div>;
     })}

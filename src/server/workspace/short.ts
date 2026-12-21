@@ -3,7 +3,7 @@
 // doesn't run again), and the Background and Overlay files of the range copied whole.
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { cutShort, sliceCues, type ArtInfo } from '../../episode/short';
+import { cutShort, SHORT_FRAMINGS, sliceCues, type ArtInfo, type ShortFraming } from '../../episode/short';
 import type { Episode, MediaEntry } from '../../episode/types';
 import { FPS } from '../../episode/types';
 import { validateEpisode } from '../../episode/validate';
@@ -24,13 +24,15 @@ function insideFolder(dir: string, file: string) {
 const exists = (path: string) => stat(path).then(() => true, () => false);
 const readJson = async <T>(path: string): Promise<T | null> => { try { return JSON.parse(await readFile(path, 'utf8')) as T; } catch { return null; } };
 
-export interface ShortRequest { id: string; inFrame: number; outFrame: number; /** the editor's current document (default: the saved episode.json) */ episode?: unknown }
+export interface ShortRequest { id: string; inFrame: number; outFrame: number; /** the editor's current document (default: the saved episode.json) */ episode?: unknown; /** default 'stacked' */ framing?: unknown }
 
 /** Makes the Short and returns its id and anything worth telling the user. */
 export async function makeShort(store: WorkspaceStore, media: MediaPipeline, parentId: string, request: ShortRequest) {
   const { id, inFrame, outFrame } = request;
   assertSlug(id, 'Episode');
   if (!Number.isInteger(inFrame) || !Number.isInteger(outFrame) || inFrame < 0 || outFrame <= inFrame) throw new StoreError(400, 'Set an In and an Out point (In before Out).');
+  const framing = (request.framing ?? 'stacked') as ShortFraming;
+  if (!SHORT_FRAMINGS.includes(framing)) throw new StoreError(400, `Unknown framing ${String(request.framing)}.`);
   let parent: Episode;
   if (request.episode !== undefined) {
     const errors = validateEpisode(request.episode);
@@ -103,7 +105,7 @@ export async function makeShort(store: WorkspaceStore, media: MediaPipeline, par
       }
     }
 
-    const short = cutShort(parent, { parentId, inFrame, outFrame, speakers, noiseFloorDb: floors, art: a => art.get(`${a.characterId}/${a.initialPoseId}`) ?? null });
+    const short = cutShort(parent, { parentId, inFrame, outFrame, speakers, noiseFloorDb: floors, framing, art: a => art.get(`${a.characterId}/${a.initialPoseId}`) ?? null });
 
     // Background and Overlay files used in the range are copied whole (with a proxy, if any)
     for (const [key, entry] of Object.entries(short.media)) {

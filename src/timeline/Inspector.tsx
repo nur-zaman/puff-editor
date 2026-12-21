@@ -50,20 +50,22 @@ function ReplaceRecording({ episode, avatar, editable, onReplace, importAudio }:
 }
 
 /** A number that commits on Enter or blur (one undo step), not on every keystroke. */
-function NumberField({ label, ariaLabel, value, onCommit, step = 1, min, max, disabled, suffix }: {
+function NumberField({ label, ariaLabel, value, onCommit, step = 1, min, max, disabled, suffix, digits }: {
   label: string; ariaLabel?: string; value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; disabled?: boolean; suffix?: ReactNode;
+  /** shown rounded to this many decimals (an unedited field commits nothing) */ digits?: number;
 }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => { setText(String(value)); }, [value]);
+  const shown = digits === undefined ? String(value) : String(+value.toFixed(digits));
+  const [text, setText] = useState(shown);
+  useEffect(() => { setText(shown); }, [shown]);
   const commit = () => {
     const v = Number(text);
-    if (text.trim() === '' || !Number.isFinite(v)) { setText(String(value)); return; }
+    if (text.trim() === '' || !Number.isFinite(v)) { setText(shown); return; }
     const clamped = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
-    if (clamped !== value) onCommit(clamped); else setText(String(value));
+    if (clamped !== value && text !== shown) onCommit(clamped); else setText(shown);
   };
   return <label className="field"><span>{label}</span>
     <input type="number" aria-label={ariaLabel ?? label} value={text} step={step} min={min} max={max} disabled={disabled}
-      onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setText(String(value)); }} />
+      onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setText(shown); }} />
     {suffix}</label>;
 }
 function SelectField({ label, value, options, onChange, disabled }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void; disabled?: boolean }) {
@@ -191,7 +193,7 @@ function AvatarFields({ episode, data, derived, names, editable, commit, hint, a
     <div className="layout-fields" data-testid="layout-fields">
       <NumberField label="X" value={avatar.layout.x} disabled={!editable} onCommit={n => change(a => ({ ...a, layout: { ...a.layout, x: Math.round(n) } }))} />
       <NumberField label="Y" value={avatar.layout.y} disabled={!editable} onCommit={n => change(a => ({ ...a, layout: { ...a.layout, y: Math.round(n) } }))} />
-      <NumberField label="Scale" value={avatar.layout.scale} step={0.01} min={MIN_SCALE} max={MAX_SCALE} disabled={!editable}
+      <NumberField label="Scale" value={avatar.layout.scale} digits={3} step={0.01} min={MIN_SCALE} max={MAX_SCALE} disabled={!editable}
         onCommit={n => change(a => ({ ...a, layout: { ...a.layout, scale: Math.round(n * 1000) / 1000 } }))} />
       <Toggle label="Flip" checked={avatar.layout.flip} disabled={!editable} onChange={v => change(a => ({ ...a, layout: { ...a.layout, flip: v } }))} />
     </div>
