@@ -247,6 +247,18 @@ test('an Overlay dropped from the palette gets a centred box, shows its handles 
   expect(added).toMatchObject({ media: 'i1', placement: 'above', box: { x: 760, y: 440, w: 400, h: 200 } });
 });
 
+test('a still dropped on the Background lane loops and fills to the Episode end (#71)', async ({ page }) => {
+  await open(page);
+  const palette = page.getByRole('complementary', { name: 'Palette' });
+  const target = lane(page, 'background'), box = (await target.boundingBox())!;
+  await palette.locator('h2:text-is("Backgrounds") + ul').getByText('logo.png', { exact: true })
+    .dragTo(target, { targetPosition: { x: (await xOf(page, 1000)) - box.x, y: box.height / 2 } });
+  await expect(items(page, 'background', 'background')).toHaveCount(2);
+  const fields = page.getByTestId('inspector-fields');
+  await expect(fields.getByRole('spinbutton', { name: 'End' })).toHaveValue(String(LENGTH));
+  await expect(fields.getByRole('checkbox', { name: 'Loop' })).toBeChecked();
+});
+
 test('autosave, explicit save, restoring an autosave, and a read-only second tab', async ({ page, context }) => {
   await open(page);
   await page.keyboard.press('m');
