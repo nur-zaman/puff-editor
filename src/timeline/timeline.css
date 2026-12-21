@@ -35,6 +35,8 @@
 .transport { grid-area: transport; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; padding: 5px 10px; border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); background: var(--panel); }
 /* a narrow window wraps the transport within its column, whole controls at a time (#65) */
 .transport > * { white-space: nowrap; }
+/* but the Make short form and its result message wrap their text, as before */
+.transport .short-form, .transport .render-done { white-space: normal; }
 .transport .zoom { display: inline-flex; gap: 6px; margin-left: auto; }
 .transport .timecode { font: 600 14px ui-monospace, monospace; }
 

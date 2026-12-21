@@ -118,6 +118,13 @@ test('in a narrow window the transport wraps within its column and every control
     const box = (await transport.getByText(text).boundingBox())!;
     expect(box.height).toBeLessThan(24);
   }
+  // the Make short form inside the transport still wraps its text
+  await transport.getByRole('button', { name: 'Make short…', exact: true }).click();
+  const form = page.getByRole('form', { name: 'Make short' });
+  await expect(form).toBeVisible();
+  expect(await form.locator('p').evaluate(e => getComputedStyle(e).whiteSpace)).toBe('normal');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
   const zoom = transport.getByRole('button', { name: 'Zoom in' });
   const ppf = () => page.getByTestId('ruler').locator('.tick').allInnerTexts().then(t => t.join(' '));
   const before = await ppf();
