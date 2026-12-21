@@ -20,6 +20,8 @@ import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
 import { makeShort } from './short';
 import { LayoutPresets } from './layouts';
 
+/** The largest file an import takes (a long recording or video is well under it). */
+export const MAX_IMPORT_BYTES = 4 * 2 ** 30;
 const TYPES: Record<string, string> = {
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.flac': 'audio/flac', '.ogg': 'audio/ogg',
@@ -249,6 +251,10 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         requireLock(p[0]);
         const name = url.searchParams.get('name');
         if (!name) throw new StoreError(400, 'Give the file name as ?name=.');
+        // refused before anything is copied or probed (ADR 0008)
+        const size = Number(req.headers['content-length'] ?? NaN);
+        if (size === 0) throw new StoreError(400, `${name} is empty.`);
+        if (size > MAX_IMPORT_BYTES) throw new StoreError(413, `${name} is larger than ${MAX_IMPORT_BYTES / 2 ** 30} GB.`);
         await store.openEpisode(p[0]);
         let entry: MediaEntry;
         try { entry = await media.importStream(store.episodeDir(p[0]), req, name); }

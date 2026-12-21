@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { createEpisode } from '../src/episode/create';
@@ -9,7 +9,7 @@ import type { MediaEntry } from '../src/episode/types';
 import { createAnalyzer, SAMPLE_RATE } from '../src/server/media/analyze';
 import { cacheFile, safeName } from '../src/server/media/pipeline';
 import { rhubarbAvailable } from '../src/server/media/tools';
-import { createWorkspaceServer, type WorkspaceServer } from '../src/server/workspace/http';
+import { createWorkspaceServer, MAX_IMPORT_BYTES, type WorkspaceServer } from '../src/server/workspace/http';
 import { userMediaScratch } from './helpers/scratch';
 
 // real speech for the Rhubarb test; the test is skipped where it (or Rhubarb) is missing
@@ -78,6 +78,20 @@ describe('import', () => {
   let entry: MediaEntry;
   test('needs the Episode lock', async () => {
     expect((await upload(tone, 'tone.wav', false)).status).toBe(423);
+  });
+
+  test('an empty file gets 400 and a file over the limit 413, before anything is copied', async () => {
+    const empty = await fetch(`${base}/api/episodes/ep1/media?name=empty.wav`, { method: 'POST', body: new Uint8Array(0), headers: { 'X-Lock-Token': token } });
+    expect(empty.status).toBe(400);
+    expect((await empty.json()).error).toBe('empty.wav is empty.');
+    // a declared length over the limit is refused without reading the body
+    const status = await new Promise<number>((done, fail) => {
+      const req = request(`${base}/api/episodes/ep1/media?name=huge.mp4`, { method: 'POST', headers: { 'X-Lock-Token': token, 'Content-Length': String(MAX_IMPORT_BYTES + 1) } }, res => { res.resume(); done(res.statusCode ?? 0); });
+      req.on('error', fail);
+      req.flushHeaders();
+    });
+    expect(status).toBe(413);
+    expect(existsSync(join(dir(), 'media')) ? readdirSync(join(dir(), 'media')) : []).toEqual([]);
   });
 
   test('copies the file into media/ and returns its media table entry', async () => {
