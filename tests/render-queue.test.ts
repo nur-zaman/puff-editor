@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { createWorkspaceServer, type WorkspaceServer } from '../src/server/workspace/http';
 import { createEpisode } from '../src/episode/create';
 import { encoderArgs, estimateBytes, outputName, parseEncoderOverride, segments } from '../src/server/render/jobs';
@@ -78,6 +78,10 @@ beforeAll(async () => {
   writeFileSync(join(pose, 'built/layers.json'), '{}');
   token = (await api('/api/locks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'episode', id: 'ep' }) })).token;
 }, 60_000);
+// the Episode lock lapses ~15 s after its last heartbeat, and the tests together run longer
+beforeEach(async () => {
+  token = (await api('/api/locks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'episode', id: 'ep', takeOver: true }) })).token;
+});
 afterAll(async () => { ws.close(); await new Promise(done => http.close(done)); rmSync(root, { recursive: true, force: true }); });
 
 describe('render jobs (pure)', () => {
