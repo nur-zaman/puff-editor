@@ -1,8 +1,9 @@
 // Render from the Episode editor (spec §11): queue an MP4 or an Alpha export of the whole
 // Episode or the I→O range; the /render tab runs the queue. Shows this Episode's jobs.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Episode } from '../episode/types';
 import type { RenderJob } from '../server/render/jobs';
+import { useDismiss } from './dismiss';
 
 type JobSummary = Omit<RenderJob, 'snapshot'> & { output?: string };
 
@@ -13,6 +14,8 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [finished, setFinished] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useDismiss(open, root, () => setOpen(false));
   useEffect(() => {
     let active = true;
     const load = () => void fetch('/api/render/jobs').then(r => r.json()).then((d: { jobs: JobSummary[] }) => { if (active) setJobs(d.jobs.filter(j => j.episodeId === episodeId)); }, () => undefined);
@@ -37,7 +40,7 @@ export function RenderMenu({ episodeId, episode, marks, editable, token }: {
     if (warnings.length) setError(warnings.join(' '));
   };
   const active = jobs.filter(j => j.state === 'queued' || j.state === 'running');
-  return <div className="render-menu">
+  return <div className="render-menu" ref={root}>
     <button type="button" onClick={() => setOpen(o => !o)} disabled={!editable} aria-expanded={open} aria-haspopup="menu">Render ▾</button>
     {active.length > 0 && <span className="render-status" data-testid="render-status">
       {active.map(j => j.state === 'running' ? `rendering ${Math.round(100 * j.rendered / (j.range.end - j.range.start))}%` : 'queued').join(' · ')}
