@@ -10,13 +10,15 @@
 
 **Library**: the shared collection of Characters and their Poses, used by every Episode. Fixing a Pose in the Library changes it in every Episode that uses it.
 
+**Workspace**: the one folder that holds the Library and all Episodes. The app opens a single Workspace at a time.
+
 **Avatar**: a Character placed in an Episode. It has a current Pose, a position, scale and flip from the Layout, and is driven by one Speaker track.
 
 **Speaker track**: the recorded audio file of one person. One per Avatar. The final audio is the speaker tracks mixed.
 
-**Lip sync**: mouth shapes over time, generated automatically from a Speaker track. Regenerated rather than hand-edited.
+**Lip sync**: mouth shapes over time, generated automatically once per Speaker track and closed wherever that track isn't Talking. Never hand-edited: it is adjusted only through the bleed gate settings and Mute-mouth ranges.
 
-**Mute-mouth range**: a timeline range in which the Avatar's mouth ignores its Lip sync (coughs, laughs).
+**Mute-mouth range**: a timeline range in which the Avatar's mouth ignores its Lip sync (coughs, laughs) and follows only its Expressions and Motions. Ranges on one Avatar never overlap: touching ones merge.
 
 **Motion**: a predefined one-shot animation (nod, tilt, wink, greet…) placed as a marker; plays once.
 
