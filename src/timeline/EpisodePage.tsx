@@ -27,8 +27,10 @@ export function EpisodePage({ episodeId }: { episodeId: string }) {
       void loadSpeakerCache(episodeId, m.sha256).then(cache => setData(d => d && d.caches[m.sha256] ? { ...d, caches: { ...d.caches, [m.sha256]: cache } } : d));
     });
     source.addEventListener('pose-changed', event => {
-      const { characterId } = JSON.parse((event as MessageEvent).data) as { characterId: string };
-      void loadCharacter(characterId).then(c => setData(d => d && characterId in d.characters ? { ...d, characters: { ...d.characters, [characterId]: c } } : d));
+      const { characterId, poseId } = JSON.parse((event as MessageEvent).data) as { characterId: string; poseId: string };
+      const key = `${characterId}/${poseId}`;
+      void loadCharacter(characterId).then(c => setData(d => d && characterId in d.characters
+        ? { ...d, characters: { ...d.characters, [characterId]: c }, poseVersions: { ...d.poseVersions, [key]: (d.poseVersions?.[key] ?? 0) + 1 } } : d));
     });
     return () => source.close();
   }, [episodeId, loaded]);

@@ -109,7 +109,9 @@ function target(gl: GL, width: number, height: number, samples: number) {
 /** Resolves on the next macrotask without timers or rAF (a MessageChannel hop). */
 const yieldTask = () => new Promise<void>(resolve => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); resolve(); }; ch.port2.postMessage(0); });
 
-export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, { width, height, msaa = 0 }: { width: number; height: number; msaa?: number }) {
+export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, size: { width: number; height: number; msaa?: number }) {
+  let { width, height } = size;
+  const msaa = size.msaa ?? 0;
   canvas.width = width; canvas.height = height;
   const context = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false, depth: false, stencil: false }) as GL | null;
   if (!context) throw new Error('WebGL2 is not available.');
@@ -122,8 +124,8 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, { 
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
-  const scene = target(gl, width, height, samples), poseA = target(gl, width, height, samples), poseB = target(gl, width, height, samples);
-  const out = target(gl, width, height, 0);
+  let scene = target(gl, width, height, samples), poseA = target(gl, width, height, samples), poseB = target(gl, width, height, samples);
+  let out = target(gl, width, height, 0);
   const quadTex = gl.createTexture()!;
   const pbos = [gl.createBuffer()!, gl.createBuffer()!];
   for (const b of pbos) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_READ); }
@@ -207,7 +209,22 @@ export function createCompositor(canvas: HTMLCanvasElement | OffscreenCanvas, { 
   }
 
   return {
-    gl, width, height, samples,
+    gl, samples,
+    get width() { return width; },
+    get height() { return height; },
+    /** A new output size (the preview follows its panel): the targets are remade, Poses stay loaded. */
+    resize(w: number, h: number) {
+      if (w === width && h === height) return;
+      for (const job of pending) if (job) { gl.deleteSync(job.fence); job.reject(new Error('Compositor resized.')); }
+      pending.fill(null);
+      for (const t of [scene, poseA, poseB, out]) t.destroy();
+      width = w; height = h;
+      canvas.width = w; canvas.height = h;
+      scene = target(gl, w, h, samples); poseA = target(gl, w, h, samples); poseB = target(gl, w, h, samples);
+      out = target(gl, w, h, 0);
+      for (const b of pbos) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    },
     /**
      * Composites one frame into the scene target. MP4: Background → behind overlays → Avatars (in
      * order, later on top) → above overlays → cutaways, over opaque black. Alpha: Avatars only,
