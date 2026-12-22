@@ -156,9 +156,11 @@
 .layout-avatar:hover, .layout-box:hover { border-color: rgba(255, 255, 255, 0.35); }
 .layout-avatar { z-index: 1; }
 .layout-avatar.selected { border-color: rgba(140, 170, 255, 0.85); z-index: 2; }
-/* an Overlay drawn behind the Avatars is grabbed only where no Avatar is */
+/* an Overlay drawn behind the Avatars is grabbed only where no Avatar is, unless it is selected */
 .layout-box.behind { z-index: 0; }
 .layout-box { border-color: rgba(255, 210, 120, 0.5); z-index: 3; }
+/* the selected Overlay takes the pointer first, behind the Avatars or not (#106) */
+.layout-box.selected { border-style: solid; border-color: rgba(255, 210, 120, 0.9); z-index: 4; }
 .layout-handle { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; background: #8caaff; border: 1px solid #1d1d24; border-radius: 2px; cursor: nwse-resize; }
 .layout-box .layout-handle { background: #ffd278; }
 .layout-flip { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 13px; line-height: 20px; }

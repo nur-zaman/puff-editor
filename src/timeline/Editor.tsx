@@ -600,7 +600,8 @@ export function Editor({ data, onDocument }: {
     <section className="preview-area" aria-label="Preview">
       <div className="stage" style={{ aspectRatio: `${episode.width} / ${episode.height}` }} data-testid="stage">
         <canvas ref={setCanvas} className="preview-canvas" data-testid="preview-canvas" />
-        {rate === 0 && <StageOverlay episode={episode} player={player} frame={playhead} editable={editable} target={target} onTarget={setTarget} commit={commit} names={names} />}
+        {rate === 0 && <StageOverlay episode={episode} player={player} frame={playhead} editable={editable} target={target} onTarget={setTarget} commit={commit} names={names}
+          selectedClip={selection?.kind === 'overlay' ? selection.id : null} />}
         <span className="stage-time">{timecode(playhead)}</span>
         {previewStatus.simulating && <span className="stage-hint" data-testid="simulating">Simulating…</span>}
         {previewStatus.dropping && <span className="stage-hint warn" data-testid="dropping">dropping frames</span>}
