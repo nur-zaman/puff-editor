@@ -8,6 +8,14 @@ Status: **building**. The build spec is [docs/build-spec.md](docs/build-spec.md)
 
 Prerequisites: Node.js 22.17+ and **ffmpeg** (with ffprobe) on PATH. Puff Editor does not install ffmpeg; get a Windows build from https://ffmpeg.org/download.html, or set `PUFF_FFMPEG` and `PUFF_FFPROBE` to the full paths of `ffmpeg.exe` and `ffprobe.exe`. Rhubarb Lip Sync is installed for you (below); without it, lip sync can't be made and renders are refused until you run `npm run setup`, or start.bat, or click **Install Rhubarb** in the editor.
 
+Install on another Windows PC: open PowerShell and run
+
+```powershell
+irm https://raw.githubusercontent.com/nur-zaman/puff-editor/main/install.ps1 | iex
+```
+
+It installs whatever is missing (Git, Node.js LTS, ffmpeg) with winget, clones the app into `%LOCALAPPDATA%\PuffEditor` (or `-InstallDir`), installs dependencies, fetches Rhubarb, seeds the Workspace and adds a "Puff Editor" shortcut to the desktop and the Start menu. To pass options: `& ([scriptblock]::Create((irm <same URL>))) -Workspace D:\PuffWorkspace -Launch`. The options are `-InstallDir`, `-Workspace`, `-Branch`, `-WithRigTools` (also installs uv, for rigging Poses), `-SkipFfmpeg`, `-NoShortcut` and `-Launch`. Run it again to update.
+
 Windows: run `start.bat` (optionally `start.bat D:\my-workspace`). It installs dependencies, fetches Rhubarb Lip Sync into `vendor/rhubarb/`, seeds the Workspace and starts the local server at http://127.0.0.1:5173/.
 
 The Workspace (Library and Episodes) is `PUFF_WORKSPACE`, or the argument to `start.bat`, and defaults to `./workspace` beside the app (git-ignored). Manually: `npm ci`, `npm run setup`, `npm run dev`.
