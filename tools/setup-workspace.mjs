@@ -1,6 +1,7 @@
 // First-run Workspace setup: creates the Workspace folders and copies the example avatar into the Library once.
 // Usage: node tools/setup-workspace.mjs [workspace]   (default: $PUFF_WORKSPACE, else ./workspace beside the app)
-// The example avatar comes from $PUFF_EXAMPLE_AVATAR, else E:\Projects\mesh-studio\projects\my-avatar.
+// The example avatar comes from $PUFF_EXAMPLE_AVATAR, else E:\Projects\mesh-studio\projects\my-avatar if it exists,
+// else the bundled Miko sample (samples/miko-qipao), so a fresh install on another PC still has a Character.
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,11 @@ export function pngSize(file) {
 }
 
 export function defaultAlign({ width, height }) { return { anchor: [width / 2, height], scale: 1 }; }
+
+/** The example avatar to seed: the local mesh-studio one if present, else the bundled sample. */
+export function defaultExample(candidates = ['E:/Projects/mesh-studio/projects/my-avatar', join(root, 'samples/miko-qipao')]) {
+  return candidates.find(dir => existsSync(join(dir, 'source.png'))) ?? candidates.at(-1);
+}
 
 export function setupWorkspace(workspace, example) {
   example = example && resolve(example);
@@ -38,7 +44,7 @@ export function setupWorkspace(workspace, example) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const workspace = resolve(process.argv[2] || process.env.PUFF_WORKSPACE || join(root, 'workspace'));
-  const example = process.env.PUFF_EXAMPLE_AVATAR || 'E:/Projects/mesh-studio/projects/my-avatar';
+  const example = process.env.PUFF_EXAMPLE_AVATAR || defaultExample();
   const result = setupWorkspace(workspace, example);
   console.log(`Workspace: ${workspace}`);
   console.log(result.copied ? `Copied the example avatar into ${result.pose}` : `Example avatar not copied: ${result.reason}`);
