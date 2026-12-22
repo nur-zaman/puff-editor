@@ -30,7 +30,7 @@ Adding Avatars and importing media were built in #60 (ADR 0008). Use real audio 
 
 1. On the home page, create an Episode called `handtest`. Its editor opens with no Avatars and an **Add Avatar…** prompt in the timeline.
 2. In the palette, **Import…** both recordings (or drop them on the palette). They appear under Recordings as "unused".
-3. **Add Avatar…**: pick a Character, its initial Pose, one recording as the Speaker track, and a name. Repeat for the second person. Each new Avatar goes in a free gap of the frame; use **Layout ▾ → Side by side** to re-space everyone.
+3. **Add Avatar…**: pick a Character, its initial Pose, one recording as the Speaker track, and a name. Repeat for the second person. Each new Avatar takes the existing Avatars' scale and goes in a free gap of the frame, or everyone is re-spaced when there is no room; use **Layout ▾ → Side by side** to re-space everyone.
 4. The waveform and lip sync lanes say "Preparing…" until their caches are built, then fill in. The volume is levelled automatically once the loudness is there.
 5. Import the images the same way, or drop one straight on a Background or Overlay lane.
 

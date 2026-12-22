@@ -15,5 +15,5 @@ What lands on disk:
 - **Background and Overlay files** used in the range are copied whole, with a video's proxy if it has one. A file missing from the parent is reported, not fatal, because the parent shows nothing for it either.
 - **Defaults spec §12 leaves open:**
   - `behaviorOffsetFrames` is the parent's offset plus `in`, so a Short of a Short still counts from the original's frame 0.
-  - The side-by-side Layout fits each Pose's art (image size × Library align scale) into its slot. It never enlarges past the parent's scale.
+  - The side-by-side Layout fits each Pose's art (image size × Library align scale) into its slot. All Avatars share one scale (#104): the largest parent scale, or less so that every Avatar fits.
   - Boxed Overlays shrink only when they don't fit inside 5% margins.

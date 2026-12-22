@@ -292,8 +292,10 @@ export function Editor({ data, onDocument }: {
     if (!editable) { setHint('This tab is read-only.'); return; }
     const base = present();
     const rects = player?.avatarRects() ?? [];
-    const layout = placeNewAvatar(base.avatars.map(a => ({ x: a.layout.x, rect: rects.find(r => r.id === a.id)?.rect ?? null })), c.art, base.width, base.height);
-    const result = addAvatar(base, { characterId: c.characterId, poseId: c.poseId, speaker: c.speaker, layout, name: c.name && c.name !== c.characterName ? c.name : undefined });
+    const { layout, respaced } = placeNewAvatar(base.avatars.map(a => ({ layout: a.layout, rect: rects.find(r => r.id === a.id)?.rect ?? null })), c.art, base.width, base.height);
+    // too little room at the matched scale: the others are re-spaced, in the same undo step
+    const spaced = respaced ? { ...base, avatars: base.avatars.map((a, i) => ({ ...a, layout: respaced[i] })) } : base;
+    const result = addAvatar(spaced, { characterId: c.characterId, poseId: c.poseId, speaker: c.speaker, layout, name: c.name && c.name !== c.characterName ? c.name : undefined });
     if (result.error !== undefined) { setHint(result.error); return; }
     commit(result.episode);
     const added = present();

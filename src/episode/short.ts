@@ -75,22 +75,26 @@ function cutAvatar(a: Avatar, cut: ShortCut): Avatar {
 }
 
 /**
- * The default Short Layout: Avatars spaced evenly across the width in their left-to-right order,
- * bottom-aligned and scaled to fit their slot (never enlarged), each keeping its flip.
+ * Side by side: Avatars spaced evenly across the width in their left-to-right order, bottom-aligned,
+ * each keeping its flip. Every Avatar with art gets one shared scale (#104), so two Avatars of the
+ * same Character come out the same size: the largest of their current scales, or less if that
+ * doesn't fit every Avatar in its slot and the frame's height.
  * @param parentWidth without art info, the scale follows the width ratio to the parent
  */
 export function sideBySide(items: { layout: AvatarLayout; art: ArtInfo | null }[], width: number, height: number, parentWidth?: number): AvatarLayout[] {
   const order = items.map((it, i) => ({ x: it.layout.x, i })).sort((a, b) => a.x - b.x || a.i - b.i).map(o => o.i);
   const slot = width / Math.max(1, items.length);
+  // the anchor sits at the slot's centre: the wider side of the art from it (either way, so a
+  // flip doesn't matter) must fit in half the slot
+  const half = (art: ArtInfo) => Math.max(art.anchor[0], art.width - art.anchor[0]) * art.alignScale;
+  const drawn = items.filter(it => it.art);
+  const scale = Math.min(Math.max(...drawn.map(it => it.layout.scale)),
+    ...drawn.map(({ art }) => Math.min(slot / 2 / half(art!), height / (art!.height * art!.alignScale))));
   const out: AvatarLayout[] = new Array(items.length);
   order.forEach((index, position) => {
     const { layout, art } = items[index];
     const x = Math.round(slot * (position + 0.5));
     if (!art) { out[index] = { x, y: height, scale: layout.scale * (parentWidth ? width / parentWidth : 1), flip: layout.flip }; return; }
-    // the anchor sits at the slot's centre: the wider side of the art from it (either way, so a
-    // flip doesn't matter) must fit in half the slot
-    const half = Math.max(art.anchor[0], art.width - art.anchor[0]) * art.alignScale, h = art.height * art.alignScale;
-    const scale = Math.min(layout.scale, slot / 2 / half, height / h);
     // the art's bottom edge on the frame's bottom
     out[index] = { x, y: height - (art.height - art.anchor[1]) * art.alignScale * scale, scale, flip: layout.flip };
   });

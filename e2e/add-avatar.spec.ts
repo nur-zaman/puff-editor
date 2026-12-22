@@ -125,9 +125,12 @@ test('adds two Avatars to an empty Episode: import, waveform, lip sync, auto-lev
   expect(ep.avatars.map(a => [a.characterId, a.initialPoseId, a.name])).toEqual([['tl-nur', 'standing', 'Host'], ['tl-sam', 'standing', undefined]]);
   expect(ep.avatars.map(a => ep.media[a.speaker.media].file)).toEqual(['media/host.wav', 'media/guest.wav']);
   expect(ep.avatars.every(a => a.speaker.volumeDb !== 0 && !a.speaker.volumeSetByHand)).toBe(true);
-  // the second Avatar landed beside the first without overlapping it; both stand on the bottom edge
+  // no room beside the first at its scale: both were re-spaced at one scale (#104), side by side
+  // without overlapping (to the rounding of the scale); both stand on the bottom edge
+  expect(ep.avatars[1].layout.scale).toBe(ep.avatars[0].layout.scale);
+  expect(ep.avatars.map(a => a.layout.x).sort((p, q) => p - q)).toEqual([480, 1440]);
   const [r1, r2] = ep.avatars.map(a => avatarRect(a.layout, ART));
-  expect(r2.x + r2.w <= r1.x || r2.x >= r1.x + r1.w).toBe(true);
+  expect(r2.x + r2.w <= r1.x + 1 || r2.x >= r1.x + r1.w - 1).toBe(true);
   expect(ep.avatars.map(a => a.layout.y)).toEqual([1080, 1080]);
 
   // reload: everything is still there, and the caches load with the page

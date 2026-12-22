@@ -153,37 +153,58 @@ describe('Avatar names', () => {
 
 describe('placeNewAvatar', () => {
   const art = { width: 1000, height: 1200, anchor: [500, 1200] as [number, number], alignScale: 1 };
+  const at = (layout: { x: number; y: number; scale: number; flip: boolean }, a = art) => ({ layout, rect: avatarRect(layout, a) });
   it('the first Avatar stands mid-frame on the bottom edge, fitted to 90% of the height', () => {
-    const l = placeNewAvatar([], art, 1920, 1080);
+    const { layout: l, respaced } = placeNewAvatar([], art, 1920, 1080);
     expect(l).toEqual({ x: 960, y: 1080, scale: 0.81, flip: false });
+    expect(respaced).toBeNull();
     const r = avatarRect(l, art);
     expect(r.h).toBeCloseTo(972);
     expect(r.y + r.h).toBeCloseTo(1080);
   });
-  it('never enlarges past scale 1', () => {
-    expect(placeNewAvatar([], { ...art, width: 200, height: 300, anchor: [100, 300] }, 1920, 1080).scale).toBe(1);
+  it('never enlarges the first Avatar past scale 1', () => {
+    expect(placeNewAvatar([], { ...art, width: 200, height: 300, anchor: [100, 300] }, 1920, 1080).layout.scale).toBe(1);
   });
-  it('goes in the widest free gap beside one Avatar, without overlapping it', () => {
-    const first = placeNewAvatar([], art, 1920, 1080);
-    const rect = avatarRect(first, art);
-    const second = placeNewAvatar([{ x: first.x, rect }], art, 1920, 1080);
-    const r2 = avatarRect(second, art);
-    expect(r2.x + r2.w <= rect.x || r2.x >= rect.x + rect.w).toBe(true);
-    expect(r2.x).toBeGreaterThanOrEqual(0);
-    expect(second.y).toBe(1080);
+  it('a second Avatar of the same Character matches the first one\'s scale in a free gap, the first not moving (#104)', () => {
+    const narrow = { ...art, width: 400, anchor: [200, 1200] as [number, number] };
+    const first = { x: 400, y: 1080, scale: 0.81, flip: false };
+    const { layout, respaced } = placeNewAvatar([at(first, narrow)], narrow, 1920, 1080);
+    expect(respaced).toBeNull();
+    expect(layout.scale).toBe(0.81);
+    expect(layout.y).toBe(1080);
+    const r1 = avatarRect(first, narrow), r2 = avatarRect(layout, narrow);
+    expect(r2.x).toBeGreaterThanOrEqual(r1.x + r1.w);
+    expect(r2.x + r2.w).toBeLessThanOrEqual(1920);
+  });
+  it('no room at the matched scale: everyone is re-spaced Side by side at one scale (#104)', () => {
+    const first = placeNewAvatar([], art, 1920, 1080).layout;
+    const { layout, respaced } = placeNewAvatar([at(first)], art, 1920, 1080);
+    // before #104 the second came in at the gap's 0.527; now both are 0.81 at the halves' centres, the new one in its gap's (left) order
+    expect(respaced).toEqual([{ x: 1440, y: 1080, scale: 0.81, flip: false }]);
+    expect(layout).toEqual({ x: 480, y: 1080, scale: 0.81, flip: false });
+  });
+  it('re-spacing shrinks everyone to one scale when the matched one doesn\'t fit three slots', () => {
+    const wide = { ...art, width: 1200, anchor: [600, 1200] as [number, number] };
+    const a = { x: 400, y: 1080, scale: 0.8, flip: true }, b = { x: 1500, y: 1080, scale: 0.6, flip: false };
+    const { layout, respaced } = placeNewAvatar([at(a, wide), at(b, wide)], wide, 1920, 1080);
+    // 640 px slots: half the art (600 px at scale 1) must fit in 320 px
+    expect([...respaced!, layout].map(l => l.scale)).toEqual([0.533, 0.533, 0.533]);
+    expect(respaced!.map(l => l.flip)).toEqual([true, false]);
+    expect([...respaced!, layout].map(l => l.x).sort((p, q) => p - q)).toEqual([320, 960, 1600]);
   });
   it('with three Avatars, picks the widest gap; a flipped neighbour counts by its drawn rectangle', () => {
-    const rects = [{ x: 100, w: 300 }, { x: 500, w: 300 }, { x: 1500, w: 300 }].map(r => ({ x: r.x + r.w / 2, rect: { x: r.x, y: 0, w: r.w, h: 1080 } }));
-    const l = placeNewAvatar(rects, { ...art, width: 400, height: 1080, anchor: [200, 1080] }, 1920, 1080);
+    const rects = [{ x: 100, w: 300 }, { x: 500, w: 300 }, { x: 1500, w: 300 }].map(r => ({ layout: { x: r.x + r.w / 2, y: 1080, scale: 1, flip: false }, rect: { x: r.x, y: 0, w: r.w, h: 1080 } }));
+    const small = { ...art, width: 400, height: 1080, anchor: [200, 1080] as [number, number] };
+    const { layout: l } = placeNewAvatar(rects, small, 1920, 1080);
     // the gap 800..1500 is the widest
-    const r = avatarRect(l, { ...art, width: 400, height: 1080, anchor: [200, 1080] });
+    const r = avatarRect(l, small);
     expect(r.x).toBeGreaterThanOrEqual(800);
     expect(r.x + r.w).toBeLessThanOrEqual(1500);
-    const flipped = placeNewAvatar([{ x: 1500, rect: { x: 1000, y: 0, w: 900, h: 1080 } }], null, 1920, 1080);
-    expect(flipped).toEqual({ x: 500, y: 1080, scale: 1, flip: false });
+    const flipped = placeNewAvatar([{ layout: { x: 1500, y: 1080, scale: 0.7, flip: true }, rect: { x: 1000, y: 0, w: 900, h: 1080 } }], null, 1920, 1080);
+    expect(flipped).toEqual({ layout: { x: 500, y: 1080, scale: 0.7, flip: false }, respaced: null });
   });
-  it('without art info, the anchor goes mid-gap at scale 1; an undrawn Avatar counts by its anchor', () => {
-    expect(placeNewAvatar([{ x: 960, rect: null }], null, 1920, 1080)).toEqual({ x: 480, y: 1080, scale: 1, flip: false });
+  it('without art info, the anchor goes mid-gap at the matched scale; an undrawn Avatar counts by its anchor', () => {
+    expect(placeNewAvatar([{ layout: { x: 960, y: 1080, scale: 1, flip: false }, rect: null }], null, 1920, 1080).layout).toEqual({ x: 480, y: 1080, scale: 1, flip: false });
   });
 });
 

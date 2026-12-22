@@ -185,6 +185,16 @@ describe('sideBySide', () => {
     }
   });
 
+  it('gives every Avatar with art one scale: the largest parent scale, or the most that fits them all (#104)', () => {
+    const art = { width: 400, height: 1000, anchor: [200, 1000] as [number, number], alignScale: 1 };
+    const wide = { ...art, width: 800, anchor: [400, 1000] as [number, number] };
+    const grown = sideBySide([{ layout: { x: 0, y: 1080, scale: 0.5, flip: false }, art }, { layout: { x: 900, y: 1080, scale: 0.6, flip: false }, art }], 1920, 1080);
+    expect(grown.map(l => l.scale)).toEqual([0.6, 0.6]);
+    // the wide art fits its 960 px slot only up to 480 / 400 = 1.2, the frame height up to 1.08
+    const capped = sideBySide([{ layout: { x: 0, y: 1080, scale: 2, flip: false }, art }, { layout: { x: 900, y: 1080, scale: 1, flip: false }, art: wide }], 1920, 1080);
+    expect(capped.map(l => l.scale)).toEqual([1.08, 1.08]);
+  });
+
   it('never enlarges past the parent scale, and without art info scales by the width ratio', () => {
     const small = { width: 200, height: 200, anchor: [100, 200] as [number, number], alignScale: 1 };
     expect(sideBySide([{ layout: { x: 0, y: 1080, scale: 0.7, flip: false }, art: small }], 1080, 1920)[0].scale).toBe(0.7);
