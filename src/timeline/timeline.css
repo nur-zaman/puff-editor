@@ -183,6 +183,8 @@
 
 /* keyboard access (#77): timeline items and palette entries take the focus, with a visible ring */
 .item:focus-visible, .marker:focus-visible, .palette .chip:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 1px; z-index: 5; }
+/* a Pose segment fills its lane, whose edges clip: the ring goes inside it (#108) */
+.item.pose-held:focus-visible, .item.pose-fade:focus-visible { outline-offset: -2px; }
 .palette .chip[role="button"] { cursor: pointer; }
 .transport button.target { background: none; border-color: transparent; padding: 1px 4px; }
 .transport button.target:hover:not(:disabled) { border-color: #3a3a45; }
