@@ -224,6 +224,66 @@ test('Motions 1 s apart at fit zoom: the earlier one can still be clicked (#70)'
   expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 0.5);
 });
 
+test('Motions 6 frames apart at fit zoom: both can be clicked, the later one drawn just after the earlier (#108)', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('BracketRight');
+  for (let i = 0; i < 10; i++) await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('m');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('m');
+  await page.keyboard.press('Escape');
+  const lane = page.locator('[data-lane="motions:guest"]');
+  const early = lane.locator('[data-testid="motion"][aria-label*="00:10.00"]'), late = lane.locator('[data-testid="motion"][aria-label*="00:10.06"]');
+  await expect(early).toHaveCount(1);
+  await expect(late).toHaveCount(1);
+  const [a, b] = await Promise.all([early.boundingBox(), late.boundingBox()]);
+  expect(a!.width).toBeGreaterThanOrEqual(11.5);
+  expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 0.5);
+  // a click on each diamond selects that Motion
+  await page.mouse.click(a!.x + 4, a!.y + 6);
+  await expect(early).toHaveClass(/selected/);
+  await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('300');
+  await page.mouse.click(b!.x + 4, b!.y + 6);
+  await expect(late).toHaveClass(/selected/);
+  await expect(page.getByRole('spinbutton', { name: 'At' })).toHaveValue('306');
+  await page.screenshot({ path: 'work/e2e-close-markers.png' });
+});
+
+test('the timeline area is no wider than its box (#108)', async ({ page }) => {
+  for (const width of [1600, 1280]) {
+    await open(page, width);
+    await expect(page.getByTestId('overview-window')).toBeVisible();
+    const size = await page.locator('main.timeline-area').evaluate(e => ({ scroll: e.scrollWidth, client: e.clientWidth }));
+    expect(size.scroll).toBe(size.client);
+  }
+});
+
+test('Tab reaches the Pose segments; a segment selects the switch that starts it, a click does not (#108)', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Zoom in' }).focus();
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '');
+  async function tabTo(name: string, max = 120) {
+    for (let i = 0; i < max; i++) { await page.keyboard.press('Tab'); if (await focused() === name) return; }
+    throw new Error(`Tab never reached ${name}`);
+  }
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const at = page.getByRole('spinbutton', { name: 'At' });
+  await tabTo('Pose Standing from 00:00.00 to 00:20.00');
+  await expect(at).toHaveCount(0);
+  await expect(inspector).toContainText('Nothing selected');
+  await page.keyboard.press('Tab');
+  expect(await focused()).toBe('Pose Leaning from 00:20.00 to 00:40.00');
+  await expect(at).toHaveValue('600');
+  await page.keyboard.press('Tab');
+  expect(await focused()).toBe('Pose crossfade Leaning to Standing from 00:40.00 to 00:40.15');
+  await expect(at).toHaveValue('1200');
+  expect(await page.locator(':focus').evaluate(e => getComputedStyle(e).outlineStyle)).toBe('solid');
+  await page.screenshot({ path: 'work/e2e-pose-segment-focus.png' });
+  // a mouse click on a segment is a click on the lane: it clears the selection
+  await page.locator('[data-lane="pose:host"] [data-testid="pose-segment"]').nth(1).click();
+  await expect(at).toHaveCount(0);
+});
+
 test('timecodes read mm:ss.ff; digits retype a selected Motion only until the playhead moves; 7–9 pick Motions too (#74)', async ({ page }) => {
   await open(page);
   await expect(page.locator('.episode-bar')).toContainText('1920×1080 · 01:00.00');

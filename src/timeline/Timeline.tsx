@@ -9,7 +9,7 @@ import type { Derived, EpisodeData } from './data';
 import { avatarColor, poseColor } from './draw';
 import { LipsyncLane, WaveLane } from './canvas';
 import { GROUPS, laneRows, poseLane, type GroupKind, type LaneRow } from './lanes';
-import { frameToX, markerWidths, rulerTicks, timecode, visibleFrames, type View } from './view';
+import { frameToX, markerLayout, rulerTicks, timecode, visibleFrames, type View } from './view';
 
 export const HEADER_WIDTH = 168;
 export type Selection = ItemRef | null;
@@ -100,16 +100,21 @@ const focusable = (item: ItemRef, interact: Interact, label: string, at: number)
 });
 const within = (view: View, start: number, end: number) => { const { from, to } = visibleFrames(view); return end >= from && start <= to; };
 /** A range item: drag the body to move it, its edges to resize it; right-click for its menu. */
-function Range({ view, start, end, className, style, shape, label, selected, testId, item, interact }: {
+function Range({ view, start, end, className, style, shape, label, selected, testId, item, interact, tab }: {
   view: View; start: number; end: number; className: string; style?: CSSProperties; label: ReactNode; selected?: boolean; testId?: string;
   /** A drawn shape behind the label (Expression fades): clipped itself, so the item's edges stay grabbable. */
   shape?: CSSProperties;
   item?: ItemRef; interact?: Interact;
+  /** Keyboard access for a range that isn't an item (a Pose segment, #108): its name, and what Tab onto it selects. */
+  tab?: { label: string; select: () => void };
 }) {
   const x0 = frameToX(view, start), x1 = frameToX(view, end);
   const live = item && interact;
-  return <div className={`item ${className}${selected ? ' selected' : ''}`} data-testid={testId} data-item={live ? item.id : undefined} title={typeof label === 'string' ? label : undefined}
+  return <div className={`item ${className}${selected ? ' selected' : ''}`} data-testid={testId} data-item={live ? item.id : undefined} title={typeof label === 'string' && label ? label : tab?.label}
     {...(live ? focusable(item, interact, typeof label === 'string' ? label : '', start) : {})}
+    {...(tab ? { tabIndex: 0, role: 'button', 'aria-label': tab.label,
+      // only a keyboard focus selects: a click on the segment stays a click on the lane
+      onFocus: (e: React.FocusEvent<HTMLElement>) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) tab.select(); } } : {})}
     style={{ left: x0, width: Math.max(2, x1 - x0), ...style }}
     onPointerDown={live ? e => { if (e.button === 0) interact.itemDown(e, item, 'move'); } : undefined}
     onContextMenu={live ? e => { e.preventDefault(); interact.itemMenu(e, item); } : undefined}>
@@ -154,7 +159,7 @@ function LaneContent({ row, data, episode, derived, autos, view, selection, inte
         <LipsyncLane open={derived.mouths[index]?.open ?? null} mute={avatar!.muteMouth} view={view} height={row.height} color={color} /></>;
     }
     case 'motions': {
-      const shown = avatar!.motions.filter(m => within(view, m.at, m.at)), widths = markerWidths(shown.map(m => m.at), view.pxPerFrame);
+      const shown = avatar!.motions.filter(m => within(view, m.at, m.at)), layout = markerLayout(shown.map(m => m.at), view.pxPerFrame);
       // automatic Motions: not items (no data-item), so a click, double-click or right-click on
       // one acts on the lane as on empty space
       const auto = (autos[index] ?? []).filter(m => within(view, m.start, m.start + m.frames));
@@ -163,7 +168,7 @@ function LaneContent({ row, data, episode, derived, autos, view, selection, inte
         return <div key={`auto-${m.start}`} className="auto-motion" style={{ left: frameToX(view, m.start), width: w, color }} data-testid="auto-motion"
           data-motion={m.id} data-start={m.start} title={`Automatic ${kind}: ${m.id} (from the seed and the Avatar's behaviour settings; not editable)`}>{m.id}</div>;
       })}{shown.map((m, i) =>
-      <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at), color, maxWidth: widths[i] }} data-testid="motion" title={m.motion}
+      <div key={m.id} className={`marker motion${isSel('motion', m.id) ? ' selected' : ''}`} style={{ left: frameToX(view, m.at) + layout[i].shift, color, maxWidth: layout[i].width }} data-testid="motion" title={m.motion}
         {...markerHandlers({ kind: 'motion', avatarId: avatar!.id, id: m.id }, interact, m.motion, m.at)}><span className="diamond" aria-hidden>◆</span>{m.motion}</div>)}</>;
     }
     case 'expressions': return <>{avatar!.expressions.filter(x => within(view, x.start, x.end)).map(x => {
@@ -181,13 +186,15 @@ function LaneContent({ row, data, episode, derived, autos, view, selection, inte
       const name = (id: string) => poses.find(p => p.id === id)?.name ?? id;
       const usable = (id: string) => !!character?.poseStatus[id]?.built;
       const { segments, markers } = poseLane(avatar!, derived.length, name, usable, poses.map(p => p.id));
-      const shownMarkers = markers.filter(m => within(view, m.at, m.at)), widths = markerWidths(shownMarkers.map(m => m.at), view.pxPerFrame);
+      const shownMarkers = markers.filter(m => within(view, m.at, m.at)), layout = markerLayout(shownMarkers.map(m => m.at), view.pxPerFrame);
       return <>
         {segments.filter(s => within(view, s.start, s.end)).map(s => <Range key={`${s.start}-${s.poseId}`} view={view} start={s.start} end={s.end} testId="pose-segment"
           className={s.fadeTo ? 'pose-fade' : 'pose-held'} label={s.fadeTo || s.start > 0 ? '' : name(s.poseId)}
-          style={{ background: s.fadeTo ? `linear-gradient(to right, ${poseColor(order(s.poseId))}, ${poseColor(order(s.fadeTo))})` : poseColor(order(s.poseId)) }} />)}
+          style={{ background: s.fadeTo ? `linear-gradient(to right, ${poseColor(order(s.poseId))}, ${poseColor(order(s.fadeTo))})` : poseColor(order(s.poseId)) }}          tab={{ label: `${s.fadeTo ? `Pose crossfade ${name(s.poseId)} to ${name(s.fadeTo)}` : `Pose ${name(s.poseId)}`} from ${timecode(s.start)} to ${timecode(s.end)}`,
+            // Tab onto a segment selects the switch that starts it, so Delete and the Inspector act on it; the initial Pose has none
+            select: () => interact.select(s.switchId ? { kind: 'pose', avatarId: avatar!.id, id: s.switchId } : null) }} />)}
         {shownMarkers.map((m, i) => <div key={m.id} className={`marker pose-switch${m.error ? ' error' : ''}${isSel('pose', m.id) ? ' selected' : ''}`} data-testid="pose-switch"
-          title={m.error ?? m.label} style={{ left: frameToX(view, m.at), maxWidth: widths[i] }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact, m.label, m.at)}>{m.label}</div>)}
+          title={m.error ?? m.label} style={{ left: frameToX(view, m.at) + layout[i].shift, maxWidth: layout[i].width }} {...markerHandlers({ kind: 'pose', avatarId: avatar!.id, id: m.id }, interact, m.label, m.at)}>{m.label}</div>)}
       </>;
     }
     case 'mute': return <>{avatar!.muteMouth.filter(r => within(view, r.start, r.end)).map(r => <Range key={r.id} view={view} start={r.start} end={r.end} className="mute" testId="mute"

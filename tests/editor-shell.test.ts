@@ -5,7 +5,7 @@ import { createEpisode } from '../src/episode/create';
 import type { Avatar } from '../src/episode/types';
 import { clipboardAction, controlKeepsKey, keyPlace, POPUP } from '../src/timeline/keys';
 import { saveStatus } from '../src/timeline/save-status';
-import { markerWidths, timecode } from '../src/timeline/view';
+import { markerLayout, timecode } from '../src/timeline/view';
 
 describe('save status', () => {
   const base = { save: { kind: 'idle' as const }, dirty: true, autosavedAt: null, autosaveError: null };
@@ -82,16 +82,22 @@ describe('the Avatar scale handle (#67)', () => {
   });
 });
 
-describe('marker widths at a low zoom (#70)', () => {
-  test('a marker reaches no further than the next one, at least the minimum', () => {
+describe('marker layout at a low zoom (#70, #108)', () => {
+  const round = (l: { shift: number; width?: number }[]) => l.map(m => ({ shift: Math.round(m.shift * 100) / 100, width: m.width === undefined ? undefined : Math.round(m.width * 100) / 100 }));
+  test('a marker reaches no further than the next one; far-apart markers stay at their frames', () => {
     // 12.25 px/s at 30 fps: Motions at 3 s and 4 s are 12.25 px apart
-    expect(markerWidths([90, 120], 12.25 / 30)).toEqual([12.25, undefined]);
-    expect(markerWidths([90, 95], 12.25 / 30)).toEqual([12, undefined]);
-    expect(markerWidths([0, 300], 1)).toEqual([300, undefined]);
+    expect(round(markerLayout([90, 120], 12.25 / 30))).toEqual([{ shift: 0, width: 12.25 }, { shift: 0, width: undefined }]);
+    expect(markerLayout([0, 300], 1)).toEqual([{ shift: 0, width: 300 }, { shift: 0 }]);
   });
-  test('order on the lane, not in the list, decides; markers at the same frame get the minimum', () => {
-    expect(markerWidths([120, 90, 120], 1)).toEqual([12, 30, undefined]);
-    expect(markerWidths([], 1)).toEqual([]);
+  test('a marker closer than the minimum to the one before is drawn just after it, so neither covers the other', () => {
+    // 6 frames apart at 12.25 px/s: 2.45 px, so the later one moves 9.55 px right
+    expect(round(markerLayout([1800, 1806], 12.25 / 30))).toEqual([{ shift: 0, width: 12 }, { shift: 9.55, width: undefined }]);
+    // a close run pushes each one along
+    expect(round(markerLayout([0, 1, 2], 1))).toEqual([{ shift: 0, width: 12 }, { shift: 11, width: 12 }, { shift: 22, width: undefined }]);
+  });
+  test('order on the lane, not in the list, decides; markers at the same frame sit side by side', () => {
+    expect(markerLayout([120, 90, 120], 1)).toEqual([{ shift: 0, width: 12 }, { shift: 0, width: 30 }, { shift: 12 }]);
+    expect(markerLayout([], 1)).toEqual([]);
   });
 });
 

@@ -41,7 +41,7 @@
 .transport .timecode { font: 600 14px ui-monospace, monospace; }
 
 .episode-page .timeline-area { grid-area: timeline; overflow-y: auto; overflow-x: hidden; min-height: 0; margin: 0; padding: 0; max-width: none; }
-.overview { position: relative; cursor: grab; border-bottom: 1px solid var(--line); touch-action: none; }
+.overview { position: relative; overflow: hidden; cursor: grab; border-bottom: 1px solid var(--line); touch-action: none; }
 .overview canvas { display: block; }
 .overview-window { position: absolute; top: 0; bottom: 0; border: 1px solid #e8e8f0; background: rgba(255, 255, 255, 0.08); pointer-events: none; box-sizing: border-box; }
 
@@ -106,6 +106,8 @@
 .context-menu:focus { outline: none; }
 .context-menu button { text-align: left; border: none !important; background: none !important; padding: 5px 9px !important; border-radius: 4px !important; }
 .context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: #34344a !important; }
+.context-menu button.danger { margin-top: 0; color: #ffc2c8; }
+.context-menu .menu-separator { height: 1px; margin: 4px 2px; background: #45454f; }
 .item .edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 1; }
 .item .edge.start { left: 0; }
 .item .edge.end { right: 0; }
@@ -181,6 +183,8 @@
 
 /* keyboard access (#77): timeline items and palette entries take the focus, with a visible ring */
 .item:focus-visible, .marker:focus-visible, .palette .chip:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 1px; z-index: 5; }
+/* a Pose segment fills its lane, whose edges clip: the ring goes inside it (#108) */
+.item.pose-held:focus-visible, .item.pose-fade:focus-visible { outline-offset: -2px; }
 .palette .chip[role="button"] { cursor: pointer; }
 .transport button.target { background: none; border-color: transparent; padding: 1px 4px; }
 .transport button.target:hover:not(:disabled) { border-color: #3a3a45; }

@@ -62,10 +62,10 @@ describe('lanes', () => {
     const names = (id: string) => id.toUpperCase();
     const { segments, markers } = poseLane(a, 400, names, id => id !== 'ghost', ['sit', 'stand', 'lean']);
     expect(segments).toEqual([
-      { start: 0, end: 100, poseId: 'sit' },
-      { start: 100, end: 200, poseId: 'stand' },
-      { start: 200, end: 215, poseId: 'stand', fadeTo: 'lean' },
-      { start: 215, end: 400, poseId: 'lean' },
+      { start: 0, end: 100, poseId: 'sit', switchId: undefined },
+      { start: 100, end: 200, poseId: 'stand', switchId: 's1' },
+      { start: 200, end: 215, poseId: 'stand', fadeTo: 'lean', switchId: 's2' },
+      { start: 215, end: 400, poseId: 'lean', switchId: 's2' },
     ]);
     expect(markers.map(m => [m.at, m.label, !!m.error])).toEqual([[100, '→ STAND, cut', false], [200, '⤳ 15 f → LEAN', false], [300, '→ GHOST', true]]);
   });
@@ -118,7 +118,7 @@ describe('review follow-ups (#51)', () => {
   it('with no usable initial Pose the lane starts where the Avatar appears, with a marker', () => {
     const a = avatar('a', { initialPoseId: 'ghost', poseSwitches: [{ id: 's', at: 600, poseId: 'lean', transition: 'cut', fadeFrames: 0 }] });
     const { segments, markers } = poseLane(a, 900, id => id, id => id === 'lean', ['ghost']);
-    expect(segments).toEqual([{ start: 600, end: 900, poseId: 'lean' }]);
+    expect(segments).toEqual([{ start: 600, end: 900, poseId: 'lean', switchId: 's' }]);
     expect(markers).toEqual([{ id: 's', at: 600, label: '→ lean, appears' }]);
   });
   it('edit points follow the resolved switches (clamped fades, skipped switches left out)', async () => {

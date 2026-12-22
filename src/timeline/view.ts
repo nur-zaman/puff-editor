@@ -42,17 +42,23 @@ export function timecode(frame: number): string {
 export const TIMECODE_HELP = `minutes:seconds.frames (${FPS} frames a second)`;
 
 /**
- * The widest each marker on a lane may be, in px: up to the next marker, so at a low zoom a label is
- * cut short instead of covering its neighbour (#70); never below `min`, so a marker stays clickable.
- * Keyed by marker index; the last marker (and one alone at its frame) is unlimited.
+ * Where each marker on a lane is drawn, in px: `shift` to the right of its frame, and at most `width`
+ * wide. A marker reaches no further than the next one, so at a low zoom a label is cut short instead
+ * of covering its neighbour (#70). Every marker but the last keeps at least `min` px: a marker closer
+ * than that to the one before (or at the same frame) is drawn just after it, so markers never
+ * overlap and each one stays clickable (#108). Keyed by marker index; the last marker's width is
+ * unlimited.
  */
-export function markerWidths(ats: readonly number[], pxPerFrame: number, min = 12): (number | undefined)[] {
+export function markerLayout(ats: readonly number[], pxPerFrame: number, min = 12): { shift: number; width?: number }[] {
   const order = ats.map((at, i) => ({ at, i })).sort((a, b) => a.at - b.at || a.i - b.i);
-  const out: (number | undefined)[] = ats.map(() => undefined);
+  const out: { shift: number; width?: number }[] = ats.map(() => ({ shift: 0 }));
+  const lefts: number[] = [];
   order.forEach((m, k) => {
-    const next = order.slice(k + 1).find(n => n.at > m.at);
-    if (next) out[m.i] = Math.max(min, (next.at - m.at) * pxPerFrame);
-    else if (k + 1 < order.length) out[m.i] = min;   // another marker at the same frame draws over it
+    const x = m.at * pxPerFrame;
+    const left = k ? Math.max(x, lefts[k - 1] + min) : x;
+    lefts.push(left);
+    out[m.i].shift = left - x;
+    if (k) out[order[k - 1].i].width = left - lefts[k - 1];
   });
   return out;
 }

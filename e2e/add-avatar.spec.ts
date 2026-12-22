@@ -203,6 +203,15 @@ test('Remove Avatar is one undo step that keeps its media; Replace recording kee
   await expect(host).toHaveCount(2);
   // remove from the lane's right-click menu
   await page.locator('[data-lane="mute:host"] .lane').click({ button: 'right', position: { x: 30, y: 6 } });
+  // the destructive entry comes last, after a separator (#108)
+  const menu = page.getByTestId('context-menu');
+  await expect(menu.getByRole('menuitem').first()).toHaveText('Paste here');
+  await expect(menu.getByRole('menuitem').last()).toHaveText('Remove Nur');
+  await expect(menu.locator('[role="separator"] + [role="menuitem"]')).toHaveText('Remove Nur');
+  // opened low on the timeline, the menu moves up to stay in the window
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await page.screenshot({ path: 'work/e2e-lane-menu.png' });
   await page.getByRole('menuitem', { name: 'Remove Nur' }).click();
   await expect(page.locator('[data-lane="motions:host"]')).toHaveCount(0);
   await expect(page.getByTestId('hint')).toHaveText('Removed Nur. Ctrl+Z to undo.');
