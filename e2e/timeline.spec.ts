@@ -230,7 +230,7 @@ test('automatic Motions show faintly on the Motions lanes, read-only, and follow
   // not an item: a click selects nothing
   await nur.first().click();
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Nothing selected.');
-  await expect(page.getByTestId('behaviour-hint')).toContainText('only while nobody is talking');
+  await expect(page.getByTestId('behaviour-hint')).toContainText('only attentive ones (sway, peek, listen) while it listens');
   // Listening reactions off: Nur's nods go; on again: the same marks come back
   await page.getByLabel('Listening reactions').uncheck();
   await expect.poll(async () => (await marks()).filter(m => m.startsWith('nod@'))).toEqual([]);

@@ -4,7 +4,7 @@ import { parseRig } from '../src/rig/validate';
 import { createRig } from '../src/engine/rig.js';
 import { createAvatarSimulation } from '../src/engine/simulation.js';
 import { MOTIONS } from '../src/engine/motions.js';
-import { buildBehaviorPlan, IDLE_IDS, motionFrames, NOD_AFTER_FRAMES, type PlanInput } from '../src/behavior/plan';
+import { ATTENTIVE_IDLE_IDS, buildBehaviorPlan, IDLE_IDS, motionFrames, NOD_AFTER_FRAMES, type PlanInput } from '../src/behavior/plan';
 import { BRIDGE_FRAMES, listeningInputs, RELEASE_FRAMES } from '../src/behavior/listening';
 
 const LEN = 30 * 60 * 10; // 10 minutes
@@ -59,14 +59,18 @@ describe('behavior plan', () => {
     for (let f = 0; f < 3000; f += 7) expect(edited.blink(f)).toBe(base.blink(f));
   });
 
-  test('a Pose switch, Talking, listening and the toggle drop idle slots', () => {
+  test('a Pose switch, Talking and the toggle drop idle slots; listening keeps only attentive ones', () => {
     const base = buildBehaviorPlan(input());
     const first = autos(base)[0];
     expect(autos(buildBehaviorPlan(input({ poseSwitches: [first.start + 20] }))).map(key)).not.toContain(key(first));
     const talking = zeros(); talking.fill(1, first.start + 5, first.start + 6);
     expect(autos(buildBehaviorPlan(input({ talking }))).map(key)).not.toContain(key(first));
-    expect(autos(buildBehaviorPlan(input({ listening: talking }))).map(key)).not.toContain(key(first));
     expect(autos(buildBehaviorPlan(input({ idleMotions: false })))).toEqual([]);
+    // a slot touching listening stays at its time, as an attentive idle motion (#114)
+    const inattentive = autos(base).find(m => !ATTENTIVE_IDLE_IDS.includes(m.id))!;
+    const listening = zeros(); listening.fill(1, inattentive.start + 5, inattentive.start + 6);
+    const swapped = autos(buildBehaviorPlan(input({ listening }))).find(m => m.start === inattentive.start)!;
+    expect(ATTENTIVE_IDLE_IDS).toContain(swapped.id);
   });
 
   test('a manual Motion always wins, and a negative at starts part-way', () => {
@@ -185,8 +189,38 @@ describe('listening', () => {
     const nods = autos(p).filter(m => m.id === 'nod');
     expect(nods.length).toBeGreaterThan(10);
     for (const m of nods) { expect(m.start).toBeGreaterThanOrEqual(90); expect(m).toMatchObject({ headOnly: true, gain: 0.5 }); }
-    expect(autos(p).filter(m => m.id !== 'nod')).toEqual([]);   // no idle motions while listening
-    expect(autos(buildBehaviorPlan(input({ listeningReactions: false, listening: b.listening, otherTalkRun: b.otherTalkRun })))).toEqual([]);
+    for (const m of autos(p)) if (m.id !== 'nod') expect(ATTENTIVE_IDLE_IDS).toContain(m.id);   // only attentive idle motions while listening
+    // reactions off: no nods; idle motions follow their own toggle, still only attentive ones
+    const off = autos(buildBehaviorPlan(input({ listeningReactions: false, listening: b.listening, otherTalkRun: b.otherTalkRun })));
+    expect(off.filter(m => m.id === 'nod')).toEqual([]);
+    for (const m of off) expect(ATTENTIVE_IDLE_IDS).toContain(m.id);
+    expect(autos(buildBehaviorPlan(input({ listeningReactions: false, idleMotions: false, listening: b.listening, otherTalkRun: b.otherTalkRun })))).toEqual([]);
+  });
+
+  test('while listening only attentive idle motions play, never over a nod and never pushing one off (#114)', () => {
+    const n = LEN;
+    const talk = zeros(n);
+    for (let f = 0; f < n; f += 60) talk.fill(1, f, f + 45);  // the other Avatar: 1.5 s phrases, 0.5 s pauses
+    const [, b] = listeningInputs([talk, zeros(n)], [], avatars, 1920, n);
+    const planOf = (seed: number, idleMotions = true) => buildBehaviorPlan(input({ seed, idleMotions, listening: b.listening, otherTalkRun: b.otherTalkRun, listenBias: b.listenBias }));
+    for (const seed of [1, 2, 7, 42, 1234, 99999, 31337, 2024]) {
+      const p = planOf(seed);
+      const idle = autos(p).filter(m => m.id !== 'nod'), nods = autos(p).filter(m => m.id === 'nod');
+      expect(idle.length).toBeGreaterThan(0.5 * 10);          // some a minute over 10 minutes of listening
+      expect(idle.length).toBeLessThan(5 * 10);               // but only a handful
+      for (const m of idle) if (b.listening.subarray(m.start, m.start + m.frames).some(Boolean)) expect(ATTENTIVE_IDLE_IDS).toContain(m.id);
+      // nods are exactly the ones without idle motions: idle motions never push one off
+      expect(nods).toEqual(autos(planOf(seed, false)));
+      for (const m of idle) for (const d of nods) expect(m.start < d.start + d.frames && m.start + m.frames > d.start).toBe(false);
+      // seeded: the same seed gives the same plan
+      expect(autos(planOf(seed))).toEqual(autos(p));
+    }
+    expect(autos(planOf(1)).map(key)).not.toEqual(autos(planOf(2)).map(key));
+  });
+
+  test('attentive idle motions are a fixed subset of the idle set', () => {
+    for (const id of ATTENTIVE_IDLE_IDS) expect(IDLE_IDS).toContain(id);
+    for (const id of ['doze', 'spaceOut', 'stretch', 'sigh', 'lookAround', 'glance', 'readNote', 'waiting', 'tap']) expect(ATTENTIVE_IDLE_IDS).not.toContain(id);
   });
 
   test("short pauses in the other Avatar's talking don't end its talk run; a longer one does (#107)", () => {

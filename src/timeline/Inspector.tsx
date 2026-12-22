@@ -183,7 +183,7 @@ function AvatarFields({ episode, data, derived, names, editable, commit, hint, a
     {onReplaceRecording && importAudio && <ReplaceRecording episode={episode} avatar={avatar} editable={editable} importAudio={importAudio} onReplace={pick => onReplaceRecording(avatar.id, pick)} />}
     <Toggle label="Idle motions" checked={avatar.idleMotions} disabled={!editable} onChange={v => change(a => ({ ...a, idleMotions: v }))} />
     <Toggle label="Listening reactions" checked={avatar.listeningReactions} disabled={!editable} onChange={v => change(a => ({ ...a, listeningReactions: v }))} />
-    <p className="muted small" data-testid="behaviour-hint">Idle motions play only while nobody is talking; listening nods while another Avatar talks. The Motions lane shows them as faint dashed marks.</p>
+    <p className="muted small" data-testid="behaviour-hint">Idle motions play while this Avatar isn't talking, only attentive ones (sway, peek, listen) while it listens; listening nods while another Avatar talks, and they come first. The Motions lane shows them as faint dashed marks.</p>
     <NumberField label="Seed" value={avatar.seed} min={0} disabled={!editable} onCommit={n => change(a => ({ ...a, seed: Math.round(n) }))}
       suffix={<button type="button" disabled={!editable} onClick={() => change(a => ({ ...a, seed: Math.floor(Math.random() * 1_000_000) }))}>Reroll</button>} />
     <NumberField label="Volume" value={avatar.speaker.volumeDb} step={0.5} min={-60} max={24} disabled={!editable}

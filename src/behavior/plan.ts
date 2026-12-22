@@ -11,8 +11,15 @@ export const WINDOW_FRAMES = 10 * FPS;
 export const EXCLUSION_FRAMES = FPS;          // ±1 s around manual Motions and Pose switches
 export const NOD_GAIN = 0.5;                  // listening nods: head tracks only, reduced amplitude
 export const NOD_AFTER_FRAMES = 3 * FPS;      // a nod needs the other Avatar's talk run to be this long
-export const STREAM = { blink: 1, glance: 2, breath: 3, tap: 4, idle: 5, idlePick: 6, nod: 7 } as const;
+export const STREAM = { blink: 1, glance: 2, breath: 3, tap: 4, idle: 5, idlePick: 6, nod: 7, listenPick: 8 } as const;
 export const IDLE_IDS = Object.keys(IDLE_MOTIONS);
+/**
+ * Idle motions that read as paying attention, so they may play while an Avatar is listening (#114):
+ * Sway, Peek (leaning in) and Listen (the head bobbing along). The others look away, drift off or
+ * fidget (look around, side glance, daydream, drowsy, stretch, sigh, read script, fidget), and Tap
+ * looks off to the side for 4 s, which fights the listening gaze; they stay blocked while listening.
+ */
+export const ATTENTIVE_IDLE_IDS: readonly string[] = ['sway', 'lean', 'hum'];
 
 const sstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const motionDur = (id: string) => (MOTIONS as Record<string, { dur: number }>)[id]?.dur ?? (IDLE_MOTIONS as Record<string, { dur: number }>)[id]?.dur ?? 0;
@@ -149,15 +156,26 @@ export function buildBehaviorPlan(input: PlanInput): BehaviorPlan {
     const last = prev.length ? prev[prev.length - 1] : -Infinity;
     return rawIdle(w).filter(t => t - last >= 5);
   };
+  // Each candidate also gets the pick it plays while listening (#114): its own pick if that is
+  // attentive, else a seeded attentive one that avoids the previous candidate's. Both sequences
+  // depend only on the seed: listening changes which of the two plays, never the sequences.
   const picks: string[] = [];
-  const candidates: { t: number; id: string }[] = [];
+  const candidates: { t: number; id: string; listenId: string }[] = [];
   const lastPlanSec = planSec(Math.max(0, input.lengthFrames));
+  const nA = ATTENTIVE_IDLE_IDS.length;
   for (let w = 0; w * 10 <= lastPlanSec; w++) for (const t of idleSlots(w)) {
     const n = IDLE_IDS.length, h = Math.floor(hash01(seed, STREAM.idlePick, w, candidates.length) * (n - (picks.length ? 1 : 0)));
     const prev = picks.length ? IDLE_IDS.indexOf(picks[picks.length - 1]) : -1;
     const index = prev < 0 ? h : (prev + 1 + h) % n;     // any id except the previous pick
-    picks.push(IDLE_IDS[index]);
-    candidates.push({ t, id: IDLE_IDS[index] });
+    const id = IDLE_IDS[index];
+    picks.push(id);
+    let listenId = id;
+    if (!ATTENTIVE_IDLE_IDS.includes(id)) {
+      const before = candidates.length ? ATTENTIVE_IDLE_IDS.indexOf(candidates[candidates.length - 1].listenId) : -1;
+      const ha = Math.floor(hash01(seed, STREAM.listenPick, w, candidates.length) * (nA - (before < 0 ? 0 : 1)));
+      listenId = ATTENTIVE_IDLE_IDS[before < 0 ? ha : (before + 1 + ha) % nA];
+    }
+    candidates.push({ t, id, listenId });
   }
 
   // --- manual motions win; build exclusion spans ---
@@ -174,13 +192,8 @@ export function buildBehaviorPlan(input: PlanInput): BehaviorPlan {
   const any = (a: ArrayLike<number | boolean>, start: number, frames: number) => { for (let f = start; f < start + frames; f++) if (truthy(a, f)) return true; return false; };
   const inExpression = (start: number, frames: number) => input.expressions.some(r => start < r.end && start + frames > r.start);
 
-  const auto: PlannedMotion[] = [];
-  if (input.idleMotions) for (const c of candidates) {
-    const start = toFrame(c.t), frames = motionFrames(c.id);
-    if (start < 0 || start >= input.lengthFrames) continue;
-    if (blocked(start, frames) || any(input.talking, start, frames) || any(input.listening, start, frames)) continue;
-    auto.push({ id: c.id, start, frames, manual: false, gain: 1, headOnly: false, noFace: inExpression(start, frames) });
-  }
+  // listening nods first: they have priority over idle motions (#114)
+  const nods: PlannedMotion[] = [];
   if (input.listeningReactions) {
     const nodFrames = motionFrames('nod');
     for (let w = 0; w * 10 <= lastPlanSec; w++) for (const e of windowEvents(seed, STREAM.nod, w, [0, 8], [8, 15])) {
@@ -188,13 +201,28 @@ export function buildBehaviorPlan(input: PlanInput): BehaviorPlan {
       // inside another Avatar's talk run (short pauses bridged, #107), and not Talking during the nod
       if (start < 0 || start >= input.lengthFrames) continue;
       if ((input.otherTalkRun[start] ?? 0) < NOD_AFTER_FRAMES || blocked(start, nodFrames) || any(input.talking, start, nodFrames)) continue;
-      auto.push({ id: 'nod', start, frames: nodFrames, manual: false, gain: NOD_GAIN, headOnly: true, noFace: true });
+      // nods across a window edge: the earlier one keeps playing, the later is dropped
+      const prev = nods[nods.length - 1];
+      if (prev && start < prev.start + prev.frames) continue;
+      nods.push({ id: 'nod', start, frames: nodFrames, manual: false, gain: NOD_GAIN, headOnly: true, noFace: true });
     }
   }
-  // overlapping auto one-shots: the earlier one keeps playing, the later is dropped
-  auto.sort((a, b) => a.start - b.start);
-  const kept: PlannedMotion[] = [];
-  for (const m of auto) if (!kept.length || m.start >= kept[kept.length - 1].start + kept[kept.length - 1].frames) kept.push(m);
+  const overlapsNod = (start: number, frames: number) => nods.some(n => start < n.start + n.frames && start + frames > n.start);
+  const idle: PlannedMotion[] = [];
+  if (input.idleMotions) for (const c of candidates) {
+    const start = toFrame(c.t);
+    if (start < 0 || start >= input.lengthFrames) continue;
+    // while listening only an attentive idle motion plays: the slot keeps its time and plays its
+    // listening pick instead
+    const id = any(input.listening, start, motionFrames(c.id)) ? c.listenId : c.id;
+    const frames = motionFrames(id);
+    if (blocked(start, frames) || any(input.talking, start, frames) || overlapsNod(start, frames)) continue;
+    // overlapping idle one-shots: the earlier one keeps playing, the later is dropped
+    const prev = idle[idle.length - 1];
+    if (prev && start < prev.start + prev.frames) continue;
+    idle.push({ id, start, frames, manual: false, gain: 1, headOnly: false, noFace: inExpression(start, frames) });
+  }
+  const kept = [...nods, ...idle].sort((a, b) => a.start - b.start);
   const all = [...manual.filter(m => m.frames > 0), ...kept].sort((a, b) => a.start - b.start || Number(b.manual) - Number(a.manual));
 
   return {
