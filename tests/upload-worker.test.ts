@@ -18,6 +18,12 @@ describe('upload worker', () => {
     expect(r.text).toHaveBeenCalledTimes(1);
   });
 
+  test('names the /render tab that sends the frames, so the server refuses a tab without the job (#103)', async () => {
+    const fetcher = vi.fn(async () => response(200, '{}'));
+    await send('/api/x', new ArrayBuffer(4), fetcher as unknown as typeof fetch, 'tab-1');
+    expect(fetcher).toHaveBeenCalledWith('/api/x', expect.objectContaining({ headers: { 'Content-Type': 'application/octet-stream', 'X-Render-Runner': 'tab-1' } }));
+  });
+
   test('reports the server error, a non-JSON error and a network failure', async () => {
     expect(await send('/x', new ArrayBuffer(1), fetching(async () => response(409, '{"error":"The job was cancelled."}'))))
       .toEqual({ status: 409, error: 'The job was cancelled.' });

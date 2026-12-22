@@ -13,7 +13,7 @@ import type { MediaPipeline } from '../media/pipeline';
 import { missingToolMessage, rhubarbAvailable, startError, tools } from '../media/tools';
 import { StoreError, type WorkspaceStore } from '../workspace/store';
 import { chooseEncoder, type EncoderChoice } from './encoder';
-import { audioFile, encoderArgs, isHardwareEncoder, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, type RenderJob, type RenderKind } from './jobs';
+import { audioFile, encoderArgs, isHardwareEncoder, estimateBytes, finalizeArgs, outputName, segmentFile, segments, SEGMENT_FRAMES, TAKEN, type RenderJob, type RenderKind } from './jobs';
 
 /** A job that left the queue: finished (with its output) or discarded. */
 export interface RemovedJob { id: string; episodeId: string; removed: true; output?: string; warnings?: string[] }
@@ -47,6 +47,15 @@ const usedPoses = (episode: Episode) => {
 export const MAX_BATCH_FRAMES = 16;
 /** An open segment that gets no frames for this long fails its job: the /render tab hung, crashed or was closed. */
 export const STALL_MS = 120_000;
+/**
+ * A /render tab's claim on the running job lasts this long after its last request or heartbeat
+ * (the page beats every 10 s). Only one runner holds a job (#103): a Web Lock covers the tabs of
+ * one browser profile, this covers two browsers or profiles.
+ */
+export const CLAIM_MS = 60_000;
+
+/** What next() hands a runner: the job it now holds, or null; `busy` when another runner holds the running job. */
+export interface NextJob { job: RenderJob | null; busy?: { id: string; episodeId: string; until: string } }
 
 export class RenderQueue {
   private jobs = new Map<string, RenderJob>();
@@ -54,10 +63,36 @@ export class RenderQueue {
   private loaded: Promise<void>;
 
   constructor(private store: WorkspaceStore, private media: MediaPipeline, private notify: (event: RenderJob | RemovedJob) => void,
-    private options: { segmentFrames?: number; now?: () => Date; stallMs?: number; videoEncoder?: string } = {}) {
+    private options: { segmentFrames?: number; now?: () => Date; stallMs?: number; videoEncoder?: string; claimMs?: number; clock?: () => number } = {}) {
     this.loaded = this.load();
   }
   private encoderChoice: Promise<EncoderChoice> | null = null;
+  /** Job id → the runner (a /render tab's id) that holds it, until when (ms). In memory: a restarted server queues running jobs again. */
+  private claims = new Map<string, { runner: string; until: number }>();
+  private clock() { return this.options.clock?.() ?? Date.now(); }
+
+  /**
+   * The runner's claim on a running job, renewed. A job held by another runner is refused, even
+   * once that claim lapsed: only next() hands a lapsed job over, so a stale tab can't write into
+   * the segment its successor opened.
+   */
+  private hold(id: string, runner: string) {
+    const claim = this.claims.get(id);
+    // a released tab's requests still in flight (a frames batch, a heartbeat) don't take the claim back
+    if ((claim && claim.runner !== runner) || this.released.has(runner)) throw new StoreError(409, TAKEN);
+    this.claims.set(id, { runner, until: this.clock() + (this.options.claimMs ?? CLAIM_MS) });
+  }
+
+  /** A heartbeat from the runner that holds the job (the page sends one every 10 s, also while it waits on a slow request). */
+  async heartbeat(id: string, runner: string) { await this.running(id, runner); return { held: true }; }
+
+  /** A closing /render tab lets go of its jobs at once, so another tab can take over without waiting for the claim to lapse. */
+  release(runner: string) {
+    this.released.add(runner);
+    for (const c of this.claims.values()) if (c.runner === runner) c.until = 0;
+  }
+  /** Runners that let go (their tab closed); one that asks next() again (a reconnected or restored tab) is back. */
+  private released = new Set<string>();
 
   /**
    * The MP4 encoder new jobs use, probed once (#80). The app calls this at startup so the probe is
@@ -142,24 +177,38 @@ export class RenderQueue {
     try { const s = await statfs(dir); return s.bavail * s.bsize; } catch { return null; }
   }
 
-  /** The running job, else the first queued one (now running); null when there's nothing to do. */
-  /** The job to run: the running one, else the oldest queued. Calls are serialized, so two can't both take one queued job. */
-  next(): Promise<RenderJob | null> {
-    const result = this.nextChain.then(() => this.nextNow());
+  /**
+   * The job for this runner: the running one, else the oldest queued (now running). Calls are
+   * serialized, so two can't both take one queued job. A running job another runner holds is not
+   * handed out (`busy`) until that claim lapses.
+   */
+  next(runner = ''): Promise<NextJob> {
+    const result = this.nextChain.then(() => this.nextNow(runner));
     this.nextChain = result.then(() => undefined, () => undefined);
     return result;
   }
   private nextChain: Promise<void> = Promise.resolve();
-  private async nextNow(): Promise<RenderJob | null> {
+  private async nextNow(runner: string): Promise<NextJob> {
+    this.released.delete(runner);
     const jobs = await this.list();
     const job = jobs.find(j => j.state === 'running') ?? jobs.find(j => j.state === 'queued') ?? null;
-    if (job && job.state !== 'running') { job.state = 'running'; await this.save(job); }
-    return job;
+    if (!job) return { job: null };
+    const claim = this.claims.get(job.id);
+    if (job.state === 'running' && claim && claim.runner !== runner && claim.until > this.clock())
+      return { job: null, busy: { id: job.id, episodeId: job.episodeId, until: new Date(claim.until).toISOString() } };
+    // a released or lapsed claim (the tab closed, hung or crashed): the new runner starts the open
+    // segment over, and its stall timer goes with it
+    if (claim && claim.runner !== runner) { this.claims.delete(job.id); await this.killWriting(job.id); }
+    this.hold(job.id, runner);
+    if (job.state !== 'running') { job.state = 'running'; await this.save(job); }
+    return { job };
   }
 
-  private async running(id: string) {
+  /** The job, if it is running and this runner holds it (or nobody does yet). Without `runner`, the server's own call. */
+  private async running(id: string, runner?: string) {
     const job = await this.get(id);
     if (job.state !== 'running') throw new StoreError(409, job.state === 'cancelled' ? 'The job was cancelled.' : `The job is ${job.state}.`);
+    if (runner !== undefined) this.hold(id, runner);
     return job;
   }
 
@@ -175,8 +224,9 @@ export class RenderQueue {
   }
 
   /** Starts over with the current Library: drops the segments and records the new Pose hashes. */
-  async restart(id: string) {
+  async restart(id: string, runner = '') {
     const job = await this.get(id);
+    if (job.state === 'running') this.hold(id, runner);
     await this.killWriting(id);
     for (const s of segments(job.range, job.segmentFrames)) await rm(join(this.jobDir(job), segmentFile(job.kind, s.index)), { force: true });
     job.segmentsDone = []; job.rendered = 0; job.error = null; delete job.encoder;
@@ -189,11 +239,11 @@ export class RenderQueue {
     return job;
   }
 
-  async setPhase(id: string, phase: RenderJob['phase']) { const job = await this.running(id); job.phase = phase; await this.save(job); return job; }
+  async setPhase(id: string, phase: RenderJob['phase'], runner = '') { const job = await this.running(id, runner); job.phase = phase; await this.save(job); return job; }
 
   /** Prepare: builds any missing cache the snapshot needs, through the normal pipeline. */
-  async prepare(id: string) {
-    const job = await this.setPhase(id, 'prepare');
+  async prepare(id: string, runner = '') {
+    const job = await this.setPhase(id, 'prepare', runner);
     // a job queued before Rhubarb went missing fails here instead of rendering without lip sync
     if (needsLipsync(job.snapshot) && !rhubarbAvailable()) {
       const message = missingToolMessage('rhubarb');
@@ -206,8 +256,8 @@ export class RenderQueue {
   }
 
   /** Audio (§10): the mix over the job's range, mastered for MP4, plain for Alpha. */
-  async audio(id: string) {
-    const job = await this.setPhase(id, 'audio');
+  async audio(id: string, runner = '') {
+    const job = await this.setPhase(id, 'audio', runner);
     if (job.audio && existsSync(join(this.jobDir(job), job.audio.file))) return job;
     const dir = this.store.episodeDir(job.episodeId);
     const inputs = job.snapshot.avatars.flatMap(a => {
@@ -223,8 +273,8 @@ export class RenderQueue {
   }
 
   /** Video: opens segment `index`'s encoder (a partial one from before is replaced). */
-  async startSegment(id: string, index: number) {
-    const job = await this.setPhase(id, 'video');
+  async startSegment(id: string, index: number, runner = '') {
+    const job = await this.setPhase(id, 'video', runner);
     const seg = segments(job.range, job.segmentFrames)[index];
     if (!seg) throw new StoreError(400, 'No such segment.');
     await this.killWriting(id);
@@ -247,8 +297,9 @@ export class RenderQueue {
   }
 
   /** Writes a batch of raw frames to the open encoder, honouring backpressure (never buffered whole). */
-  async frames(id: string, index: number, req: IncomingMessage) {
-    const job = await this.running(id);
+  async frames(id: string, index: number, req: IncomingMessage, runner = '') {
+    // checked before the body is read: a runner without the claim never reaches the encoder
+    const job = await this.running(id, runner);
     const w = this.writing;
     if (!w || w.jobId !== id || w.index !== index) throw new StoreError(409, 'That segment is not open.');
     const frameBytes = job.snapshot.width * job.snapshot.height * 4;
@@ -277,8 +328,8 @@ export class RenderQueue {
   }
 
   /** Closes the segment's encoder; the segment counts only once ffmpeg finished it. */
-  async endSegment(id: string, index: number) {
-    const job = await this.running(id);
+  async endSegment(id: string, index: number, runner = '') {
+    const job = await this.running(id, runner);
     const w = this.writing;
     if (!w || w.jobId !== id || w.index !== index) throw new StoreError(409, 'That segment is not open.');
     const seg = segments(job.range, job.segmentFrames)[index];
@@ -295,8 +346,8 @@ export class RenderQueue {
   }
 
   /** Finalize: concat (-c copy) + audio → a new file in exports/; the job folder goes on success. */
-  async finalize(id: string) {
-    const job = await this.setPhase(id, 'finalize');
+  async finalize(id: string, runner = '') {
+    const job = await this.setPhase(id, 'finalize', runner);
     const all = segments(job.range, job.segmentFrames);
     if (job.segmentsDone.length !== all.length || !job.audio) throw new StoreError(409, 'The job has unfinished segments or no audio.');
     const dir = this.jobDir(job), exports = join(this.store.episodeDir(job.episodeId), 'exports');
@@ -309,6 +360,7 @@ export class RenderQueue {
     await rename(part, join(exports, name));
     await rm(dir, { recursive: true, force: true });
     this.jobs.delete(job.id);
+    this.claims.delete(job.id);
     this.notify({ id: job.id, episodeId: job.episodeId, removed: true, output: `exports/${name}`, warnings: job.warnings });
     return { output: `exports/${name}`, warnings: job.warnings };
   }
@@ -340,6 +392,7 @@ export class RenderQueue {
   async cancel(id: string) {
     const job = await this.get(id);
     await this.killWriting(id);
+    this.claims.delete(id);
     job.state = 'cancelled'; job.phase = null;
     await this.save(job);
     return job;
@@ -348,16 +401,21 @@ export class RenderQueue {
   async resume(id: string) {
     const job = await this.get(id);
     if (job.state === 'running') return job;
+    this.claims.delete(id);
     job.state = 'queued'; job.error = null;
     await this.save(job);
     return job;
   }
 
-  async fail(id: string, error: string) {
+  /** Fails a running job; `runner` is a /render tab reporting it (refused unless it holds the job), none the server itself. */
+  async fail(id: string, error: string, runner?: string) {
     const job = await this.get(id);
     // only a running job fails: a request that lost the race with Cancel (or a Resume after it)
     // may report a failure, and the job stays as it is
     if (job.state !== 'running') return job;
+    const claim = this.claims.get(id);
+    if (runner !== undefined && claim && claim.runner !== runner) throw new StoreError(409, TAKEN);
+    this.claims.delete(id);
     await this.killWriting(id);
     job.state = 'failed'; job.error = error;
     await this.save(job);
@@ -370,6 +428,7 @@ export class RenderQueue {
     await this.killWriting(id);
     await rm(this.jobDir(job), { recursive: true, force: true });
     this.jobs.delete(id);
+    this.claims.delete(id);
     this.notify({ id, episodeId: job.episodeId, removed: true });
   }
 

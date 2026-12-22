@@ -9,6 +9,10 @@ export const SEGMENT_FRAMES = 300;
 export type RenderKind = 'mp4' | 'alpha';
 /** The Web Lock a /render tab holds while it runs the queue: one runner at a time, and the editor won't reopen it. */
 export const RENDER_RUNNER_LOCK = 'puff-render-runner';
+/** The 409 a /render tab gets when another one (another browser or profile, which the Web Lock can't see) holds the job (#103). */
+export const TAKEN = 'Another /render tab is running this job.';
+/** How often a /render tab renews its claim on the job it runs (the server's claim lasts 60 s). */
+export const HEARTBEAT_MS = 10_000;
 export type JobState = 'queued' | 'running' | 'cancelled' | 'failed';
 
 /** The MP4's H.264 encoders: the GPU ones are probed in this order at startup, libx264 is the fallback (#80). */

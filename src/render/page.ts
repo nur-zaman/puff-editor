@@ -11,7 +11,7 @@ import { parseRig } from '../rig/validate';
 import { SceneSim, type PoseSource } from '../scene/sim';
 import type { SpeakerCache } from '../scene/derive';
 import type { RenderJob } from '../server/render/jobs';
-import { RENDER_RUNNER_LOCK, segments } from '../server/render/jobs';
+import { HEARTBEAT_MS, RENDER_RUNNER_LOCK, segments, TAKEN } from '../server/render/jobs';
 import { loadCharacter, loadSpeakerCache } from '../timeline/data';
 import { avatarDraws, type Align } from './avatarDraws';
 import type { UploadReply, UploadRequest } from './upload.worker';
@@ -25,8 +25,14 @@ const e = encodeURIComponent;
 class Cancelled extends Error {}
 const CONTEXT_LOST = 'The GPU context was lost (a graphics driver reset, or the GPU ran out of memory). Resume the job to continue from the last finished segment.';
 const isContextLoss = (err: unknown) => err instanceof Error && /context was lost|context lost/i.test(err.message);
-/** A 409 saying the job isn't running any more (cancelled, or already resumed or discarded): this run stops quietly. */
-const stopped = (status: number, error: unknown) => status === 409 && /^The job (was cancelled|is \w+)\.$/.test(String(error));
+/**
+ * A 409 saying the job isn't this tab's to run any more (cancelled, already resumed or discarded,
+ * or held by a /render tab in another browser, #103): this run stops quietly.
+ */
+const stopped = (status: number, error: unknown) => status === 409 && (/^The job (was cancelled|is \w+)\.$/.test(String(error)) || error === TAKEN);
+/** This tab, as a runner: the server lets only the runner that holds a job drive it (#103). */
+const runner = crypto.randomUUID();
+const RUNNER = { 'X-Render-Runner': runner };
 
 // frame batches go through a worker (see upload.worker.ts)
 const uploader = new Worker(new URL('./upload.worker.ts', import.meta.url), { type: 'module' });
@@ -43,10 +49,10 @@ uploader.onmessage = (event: MessageEvent<UploadReply>) => {
 };
 function upload(url: string, body: ArrayBuffer): Promise<void> {
   const id = ++uploadId;
-  return new Promise((resolve, reject) => { uploads.set(id, { resolve, reject }); uploader.postMessage({ id, url, body } satisfies UploadRequest, [body]); });
+  return new Promise((resolve, reject) => { uploads.set(id, { resolve, reject }); uploader.postMessage({ id, url, body, runner } satisfies UploadRequest, [body]); });
 }
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(path, init);
+  const r = await fetch(path, { ...init, headers: { ...init.headers as Record<string, string>, ...RUNNER } });
   const data = await r.json().catch(() => ({}));
   if (stopped(r.status, data.error)) throw new Cancelled(data.error);
   if (!r.ok) throw new Error(data.error ?? `${r.status} ${r.statusText}`);
@@ -128,7 +134,7 @@ async function showQueue() {
 // between asking and waiting is remembered, and a reconnect (events may have been missed) wakes it too
 let wake: (() => void) | null = null, pending = false;
 const poke = () => { pending = true; wake?.(); };
-const events = new EventSource('/api/events');
+const events = new EventSource(`/api/events?runner=${runner}`);
 // render events come with every batch of frames: refresh the list at most one at a time
 let refreshing: Promise<void> | null = null, again = false;
 const refresh = () => {
@@ -140,7 +146,10 @@ events.addEventListener('render', event => {
   // cancelled from another tab or the editor while a question is open
   const data = JSON.parse((event as MessageEvent).data) as { id: string; state?: string; removed?: boolean };
   if (current && data.id === current.id && (data.state === 'cancelled' || data.removed)) interrupt?.(new Cancelled('The job was cancelled.'));
+  if (busyDone && data.id === busyDone.id && (data.removed || (data.state && data.state !== 'running'))) busyDone.resolve();
 });
+/** While another browser's /render tab runs a job: ends this tab's wait when that job stops or finishes. */
+let busyDone: { id: string; resolve: () => void } | null = null;
 events.addEventListener('open', poke);
 
 // ---- one job ----
@@ -198,6 +207,14 @@ async function runJob(job: RenderJob) {
   $('render-hardware').textContent = '';
   $('render-title').textContent = `${job.episodeId} · ${job.kind === 'mp4' ? 'MP4' : 'Alpha export'} · frames ${job.range.start}–${job.range.end}`;
   for (const w of job.warnings) warn(w);
+  // renew the claim while a slow request (Prepare building lip sync) or the question below waits;
+  // a tab in another browser that took the job over stops this one
+  const id = job.id;
+  const beat = setInterval(() => void post(`/api/render/jobs/${id}/heartbeat`).catch(err => { if (err instanceof Cancelled) interrupt?.(err); }), HEARTBEAT_MS);
+  try { await runSteps(job); } finally { clearInterval(beat); }
+}
+
+async function runSteps(job: RenderJob) {
   // resuming always uses the snapshot; a Library Pose that changed since is worth a restart
   const { changed } = await call<{ changed: string[] }>(`/api/render/jobs/${job.id}/changed-poses`);
   if (changed.length && job.segmentsDone.length) {
@@ -330,7 +347,19 @@ async function main() {
   await showQueue();
   for (;;) {
     pending = false;
-    const { job } = await post<{ job: RenderJob | null }>('/api/render/next');
+    const { job, busy } = await post<{ job: RenderJob | null; busy?: { id: string; episodeId: string } }>('/api/render/next');
+    if (busy) {
+      // a /render tab in another browser or profile runs it (the Web Lock only sees this profile's
+      // tabs): wait, and take over if that tab stops renewing its claim
+      $('render-title').textContent = `${TAKEN} This tab takes over if that one stops.`;
+      $('render-title').dataset.busy = busy.id;
+      // on a timer, not on every render event (those come with each batch the other tab sends);
+      // the job stopping or finishing ends the wait at once
+      await new Promise<void>(resolve => { busyDone = { id: busy.id, resolve }; setTimeout(resolve, HEARTBEAT_MS / 2); });
+      busyDone = null;
+      continue;
+    }
+    delete $('render-title').dataset.busy;
     if (!job) {
       // the last job's outcome (done, cancelled, failed) stays shown while waiting
       $('render-title').textContent = 'Waiting for a render job…';
@@ -350,6 +379,8 @@ async function main() {
 }
 // one /render tab runs the queue: two would drive the same job, each segment start killing the
 // other's encoder. A second tab waits here and takes over when the first closes.
+// a closing tab lets go of its job at once, so a waiting tab in another browser need not wait for the claim to lapse
+addEventListener('pagehide', () => navigator.sendBeacon(`/api/render/runners/${runner}/release`));
 if ('locks' in navigator) {
   const waiting = setTimeout(() => { $('render-title').textContent = 'Another render tab is running the queue. This tab takes over when it closes.'; }, 300);
   void navigator.locks.request(RENDER_RUNNER_LOCK, async () => { clearTimeout(waiting); await main(); });
