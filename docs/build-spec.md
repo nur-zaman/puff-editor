@@ -225,7 +225,8 @@ Ticket: [How do automatic behaviors interact with timeline markers?](https://git
   - The plan is evaluated at `frame + behaviorOffsetFrames`.
 - **Idle motions** come only from the idle set (`IDLE_MOTIONS`: look around, side glance, sway, sigh, drowsy, stretch, peek, listen, tap, read script, fidget).
   - Candidate slots come every 5–10 s. Each slot's pick avoids the previous *candidate*, not the previous motion that played.
-  - A slot is dropped when it falls within ±1 s of a manual Motion or a Pose switch, while the Avatar is Talking or listening, or when `idleMotions` is off.
+  - A slot is dropped when it falls within ±1 s of a manual Motion or a Pose switch, while the Avatar is Talking, when it would overlap a listening nod, or when `idleMotions` is off.
+  - **While listening** only the attentive idle motions play: sway, peek (leaning in) and listen (the head bobbing along). A slot whose motion touches listening keeps its time and plays its *listening pick* instead: its own pick if that is attentive, otherwise a seeded attentive one that avoids the previous candidate's listening pick. Both pick sequences depend only on the seed. The inattentive ones (look around, side glance, drowsy, daydream, stretch, sigh, read script, fidget, tap) stay blocked while listening: they look away and would fight the listening gaze. Without this, real conversation left almost no span free of both talking and listening, and idle motions hardly ever played (#114: 0.38 per Avatar on a 76 s conversation and 0.13 on a 12 min one; afterwards about 1–2 a minute, at most about 3 a minute of listening).
   - Reaction Motions (nod, tilt, think, chuckle, shy, shake head, wink, greeting, surprise) appear only as manual markers.
 - **Talking** drives the talker's talk-nod from the normalized level, as upstream's `talkNod` does. No idle motions play while an Avatar is Talking.
 - **Listening:** an Avatar is listening while it isn't Talking and another Avatar is.
@@ -236,6 +237,7 @@ Ticket: [How do automatic behaviors interact with timeline markers?](https://git
   - Off when `listeningReactions` is false.
 - **Priority:**
   - A manual Motion always wins, and any overlapping auto one-shot is dropped, never queued or cut.
+  - Among auto one-shots, listening nods come first: an idle motion that would overlap a nod is dropped, so idle motions never push nods off. Between idle motions, the earlier one keeps playing.
   - Inside an Expression range, auto motions play **without** face tracks (`FACE_TRACKS`). Manual Motions keep theirs.
   - Blink always applies on top.
 - **Controls per Avatar:** Idle motions on/off, Listening reactions on/off, and a seed with a reroll button. Blink, breath and sway are always on, and there are no intensity sliders.
