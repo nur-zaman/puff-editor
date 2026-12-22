@@ -2,7 +2,7 @@
 // derives from them (Talking and the gated mouth per Avatar). The derivation is pure.
 import type { Episode } from '../episode/types';
 import type { CharacterDetail } from '../library/api';
-import { cacheFile, type LipsyncCache, type LoudnessCache, type PeaksCache } from '../media/cache-files';
+import { type LipsyncCache, type LoudnessCache, type PeaksCache } from '../media/cache-files';
 
 export type { SpeakerCache } from '../scene/derive';
 import type { SpeakerCache } from '../scene/derive';
@@ -30,14 +30,14 @@ async function getJson<T>(url: string): Promise<T | null> {
   return await r.json() as T;
 }
 
+/** A Speaker track's caches; one still being made is null (asked in one request that never 404s, #108). */
 export async function loadSpeakerCache(episodeId: string, sha: string): Promise<SpeakerCache> {
-  const file = (kind: 'loudness' | 'peaks' | 'lipsync') => `/files/episodes/${e(episodeId)}/${cacheFile(sha, kind)}`;
-  const [loudness, peaks, lipsync] = await Promise.all([
-    getJson<LoudnessCache>(file('loudness')).catch(() => null),
-    getJson<PeaksCache>(file('peaks')).catch(() => null),
-    getJson<LipsyncCache>(file('lipsync')).catch(() => null),
-  ]);
-  return { loudness, peaks, lipsync };
+  try {
+    const r = await fetch(`/api/episodes/${e(episodeId)}/speaker-cache/${sha}`, { cache: 'no-store' });
+    if (!r.ok) return { loudness: null, peaks: null, lipsync: null };
+    const c = await r.json() as Partial<{ loudness: LoudnessCache | null; peaks: PeaksCache | null; lipsync: LipsyncCache | null }>;
+    return { loudness: c.loudness ?? null, peaks: c.peaks ?? null, lipsync: c.lipsync ?? null };
+  } catch { return { loudness: null, peaks: null, lipsync: null }; }
 }
 
 /** The Episode's autosave (episode.autosave.json), migrated like episode.json. */

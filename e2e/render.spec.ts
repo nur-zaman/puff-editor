@@ -247,3 +247,27 @@ test('two /render tabs in different browsers: one runs the job, the other waits 
   expect(probe(path.join(W, 'episodes', ID, output)).streams[0].nb_read_frames).toBe('270');
   await other.close();
 });
+
+test('a refused render opens no /render tab, and its message stays one line in the header (#108)', async ({ page, context }) => {
+  await clearQueue(page);
+  await openEditor(page);
+  const message = "Rhubarb was not found at C:/app/vendor/rhubarb/rhubarb.exe, so lip sync can't be made. To install it, run `npm run setup`, or start.bat (or use Install Rhubarb in the editor).";
+  await page.route(`**/api/episodes/${ID}/render`, route => route.fulfill({ status: 424, json: { error: message } }));
+  const header = page.locator('.episode-bar');
+  const height = (await header.boundingBox())!.height;
+  const tabs = context.pages().length;
+  await queue(page, 'MP4 (whole Episode)');
+  const error = page.getByTestId('render-error');
+  await expect(error).toContainText('Rhubarb was not found');
+  await page.waitForTimeout(500);
+  expect(context.pages()).toHaveLength(tabs);
+  // one line: the header doesn't grow
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(height + 1);
+  await expect(error.getByRole('button', { name: /Rhubarb/ })).toHaveAttribute('title', message);
+  // the whole message, on a click
+  await error.getByRole('button', { name: /Rhubarb/ }).click();
+  await expect(page.getByTestId('render-error-full')).toHaveText(message);
+  await page.screenshot({ path: 'work/e2e-render-refused.png' });
+  await error.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(error).toHaveCount(0);
+});

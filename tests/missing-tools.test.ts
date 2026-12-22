@@ -3,12 +3,13 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createEpisode } from '../src/episode/create';
 import type { MediaEntry } from '../src/episode/types';
+import { cacheFile } from '../src/media/cache-files';
 import { defaultRhubarb, missingToolMessage, tools } from '../src/server/media/tools';
 import { createWorkspaceServer, type WorkspaceServer } from '../src/server/workspace/http';
 
@@ -76,6 +77,15 @@ describe('missing tools', () => {
     const r = await api('/api/episodes/ep/media?name=x.wav', { method: 'POST', body: readFileSync(join(root, 'episodes/ep/media/voice.wav')), headers: { 'X-Lock-Token': token } });
     expect(r.status).toBe(422);
     expect(r.data.error).toBe(`Could not import x.wav: ${missingToolMessage('ffprobe')}`);
+    // the same content was there already (voice.wav): that file stays
+    expect(readdirSync(join(root, 'episodes/ep/media'))).toEqual(['voice.wav']);
+  });
+
+  test('a refused import leaves no file in media/ (#108)', async () => {
+    const r = await api('/api/episodes/ep/media?name=host.wav', { method: 'POST', body: Buffer.from('RIFF not really a wave file'), headers: { 'X-Lock-Token': token } });
+    expect(r.status).toBe(422);
+    expect(r.data.error).toBe(`Could not import host.wav: ${missingToolMessage('ffprobe')}`);
+    expect(readdirSync(join(root, 'episodes/ep/media'))).toEqual(['voice.wav']);
   });
 
   const speaking = () => {
@@ -93,6 +103,28 @@ describe('missing tools', () => {
     expect(r).toEqual({ status: 424, data: { error: missingToolMessage('rhubarb') } });
     expect((await api('/api/render/jobs')).data.jobs).toEqual([]);
   });
+
+  test('without Rhubarb a render goes ahead when every Speaker already has its lip sync, and is refused when one is missing (#108)', async () => {
+    const lipsync = join(root, 'episodes/ep', cacheFile(voice.sha256, 'lipsync'));
+    mkdirSync(join(lipsync, '..'), { recursive: true });
+    writeFileSync(lipsync, JSON.stringify({ rhubarb: '1.14.0', duration: 1, mouthCues: [] }));
+    try {
+      const { status, data } = await post('/api/episodes/ep/render', { kind: 'mp4', episode: speaking() });
+      expect(status).toBe(201);
+      const id = (data.job as { id: string }).id;
+      await post('/api/render/next');
+      // Prepare doesn't fail it either (ffmpeg is missing too here: that is only a warning at Prepare)
+      const prepared = await post(`/api/render/jobs/${id}/prepare`);
+      expect(prepared.status).toBe(200);
+      await post(`/api/render/jobs/${id}/cancel`);
+      await api(`/api/render/jobs/${id}`, { method: 'DELETE' });
+      // a second Speaker whose lip sync was never made: refused, as before
+      const two = speaking();
+      two.media.t = { ...voice, file: 'media/other.wav', sha256: 'b'.repeat(64) };
+      two.avatars.push({ ...two.avatars[0], id: 'b', speaker: { media: 't', volumeDb: 0 } });
+      expect(await post('/api/episodes/ep/render', { kind: 'mp4', episode: two })).toEqual({ status: 424, data: { error: missingToolMessage('rhubarb') } });
+    } finally { rmSync(lipsync, { force: true }); }
+  }, 30_000);
 
   test('a job queued while Rhubarb was there fails at Prepare once it is gone, instead of rendering without lip sync', async () => {
     const { data } = await withRhubarb(() => post('/api/episodes/ep/render', { kind: 'mp4', episode: speaking() }));

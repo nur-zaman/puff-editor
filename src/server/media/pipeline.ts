@@ -62,17 +62,23 @@ export class MediaPipeline {
     await mkdir(mediaDir, { recursive: true });
     const incoming = join(mediaDir, `.incoming-${randomUUID()}`);
     const hash = createHash('sha256');
+    /** The file this import added to media/ (not one with the same content that was there already). */
+    let added: string | null = null;
     try {
       await pipeline(source, async function* (chunks: AsyncIterable<Buffer>) { for await (const chunk of chunks) { hash.update(chunk); yield chunk; } }, createWriteStream(incoming));
       const sha = hash.digest('hex');
       // one import per Episode places its file at a time, so two same-named files can't collide
-      const file = await this.serialImport(episodeDir, () => this.place(mediaDir, incoming, sha, safeName(originalName)));
+      const placed = await this.serialImport(episodeDir, () => this.place(mediaDir, incoming, sha, safeName(originalName)));
+      const file = placed.file;
+      if (!placed.reused) added = file;
       const info = await probe(join(mediaDir, file));
       const entry = mediaEntry(`media/${file}`, sha, info);
       if (info.kind === 'video' && !DECODABLE_VIDEO.has(info.videoCodec ?? '')) entry.proxy = cacheFile(sha, 'proxy');
       return entry;
     } catch (error) {
+      // a refused import (a file ffprobe can't read, a missing ffprobe) leaves nothing in media/ (#108)
       await rm(incoming, { force: true });
+      if (added) await rm(join(mediaDir, added), { force: true });
       throw error;
     }
   }
@@ -84,17 +90,17 @@ export class MediaPipeline {
   }
 
   /** Moves an incoming copy into media/, reusing a file with the same content under any name. */
-  private async place(mediaDir: string, incoming: string, sha: string, name: string) {
+  private async place(mediaDir: string, incoming: string, sha: string, name: string): Promise<{ file: string; reused: boolean }> {
     const size = (await stat(incoming)).size;
     for (const existing of (await readdir(mediaDir)).sort()) {
       if (existing.startsWith('.')) continue;
       const path = join(mediaDir, existing);
-      if ((await stat(path)).size === size && await sha256File(path) === sha) { await rm(incoming, { force: true }); return existing; }
+      if ((await stat(path)).size === size && await sha256File(path) === sha) { await rm(incoming, { force: true }); return { file: existing, reused: true }; }
     }
     const ext = extname(name), stem = name.slice(0, name.length - ext.length);
     for (let n = 1; ; n++) {
       const file = n === 1 ? name : `${stem}-${n}${ext}`;
-      if (!await exists(join(mediaDir, file))) { await rename(incoming, join(mediaDir, file)); return file; }
+      if (!await exists(join(mediaDir, file))) { await rename(incoming, join(mediaDir, file)); return { file, reused: false }; }
     }
   }
 

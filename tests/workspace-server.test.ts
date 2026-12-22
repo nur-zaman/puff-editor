@@ -8,6 +8,7 @@ import { EventHub, poseOfChange, POSE_DEBOUNCE_MS } from '../src/server/workspac
 import { LockTable, LOCK_TTL_MS } from '../src/server/workspace/locks';
 import { workspaceRoot } from '../src/server/workspace/plugin';
 import { createEpisode } from '../src/episode/create';
+import { cacheFile } from '../src/media/cache-files';
 
 let root: string, ws: WorkspaceServer, http: Server, base: string;
 let rendering = new Set<string>();
@@ -138,6 +139,16 @@ describe('Episodes', () => {
     expect(res.status).toBe(206);
     expect(res.headers.get('content-type')).toBe('audio/wav');
     expect((await res.arrayBuffer()).byteLength).toBe(10);
+  });
+
+  test("a Speaker track's caches come in one answer, null while one is still being made, never a 404 (#108)", async () => {
+    await api('/api/episodes', 'POST', { id: 'ep1' });
+    const sha = 'c'.repeat(64);
+    expect(await api(`/api/episodes/ep1/speaker-cache/${sha}`)).toMatchObject({ status: 200, data: { loudness: null, peaks: null, lipsync: null } });
+    mkdirSync(join(root, 'episodes/ep1/cache/peaks'), { recursive: true });
+    writeFileSync(join(root, 'episodes/ep1', cacheFile(sha, 'peaks')), JSON.stringify({ levels: [] }));
+    expect((await api(`/api/episodes/ep1/speaker-cache/${sha}`)).data).toEqual({ loudness: null, peaks: { levels: [] }, lipsync: null });
+    expect((await api('/api/episodes/ep1/speaker-cache/..%2Fepisode.json')).status).toBe(400);
   });
 });
 
