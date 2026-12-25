@@ -18,5 +18,11 @@ export const api = {
   episodes: () => call<{ episodes: EpisodeSummary[] }>('episodes').then(r => r.episodes),
   createCharacter: (id: string, name: string) => call<{ id: string }>('library', { method: 'POST', body: JSON.stringify({ id, name }) }),
   createEpisode: (id: string) => call<{ id: string }>('episodes', { method: 'POST', body: JSON.stringify({ id, kind: 'landscape' }) }),
+  importCharacter: async (zip: Blob) => {
+    const r = await fetch('/api/library/import', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: zip });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ApiError(r.status, typeof body.error === 'string' ? body.error : `${r.status} ${r.statusText}`);
+    return body as { id: string; name: string };
+  },
   emptyTrash: () => call<{ emptied: boolean }>('trash/empty', { method: 'POST' }),
 };

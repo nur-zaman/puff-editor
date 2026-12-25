@@ -1,11 +1,13 @@
 // The Workspace on disk (spec §1, §2): Library Characters and Poses, Episodes and the trash.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createEpisode } from '../../episode/create';
 import { episodeLength } from '../../episode/edits';
 import type { Episode } from '../../episode/types';
 import { readEpisodeFolder, saveEpisodeFolder, EPISODE_FILE } from '../episode-files';
+import { freeId } from '../../home/format';
+import { renameRetrying } from '../rename';
 import { draftRig, pngSize, type DraftTemplate } from '../../rig/draft';
 
 /** Ids are fixed slugs and are the folder names. */
@@ -120,6 +122,35 @@ export class WorkspaceStore {
     if (await exists(dir)) throw new StoreError(409, `Character ${id} already exists.`);
     await mkdir(join(dir, 'poses'), { recursive: true });
     await this.writeCharacter(id, { name: name || id, poses: [] });
+  }
+
+  /**
+   * Adds an unzipped Character (ADR 0009) under its own id and name, or the next free ones: it never
+   * replaces a Character that is already here. Written beside the Library and renamed into place, so
+   * a failed import leaves nothing behind.
+   */
+  importCharacter({ id: wanted, character, files }: { id: string; character: CharacterFile; files: Map<string, Uint8Array> }) {
+    return this.serial('/import', async () => {
+      const scratch = join(this.root, `.import-${randomUUID()}`);
+      try {
+        await mkdir(join(scratch, 'poses'), { recursive: true });
+        for (const pose of character.poses) await mkdir(join(scratch, 'poses', pose.id), { recursive: true });
+        for (const [path, bytes] of files) {
+          const file = join(scratch, ...path.split('/'));
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(file, bytes);
+        }
+        const names = new Set((await this.listCharacters()).map(c => c.name));
+        let name = character.name;
+        for (let n = 2; names.has(name); n++) name = `${character.name} (${n})`;
+        await writeFile(join(scratch, 'character.json'), JSON.stringify({ name, poses: character.poses }, null, 2) + '\n');
+        await mkdir(this.library, { recursive: true });
+        // every folder counts as taken, also one the Library doesn't list
+        const id = freeId(wanted || character.name, await readdir(this.library), 'character');
+        await renameRetrying(scratch, this.characterDir(id));
+        return { id, name };
+      } finally { await rm(scratch, { recursive: true, force: true }); }
+    });
   }
 
   updateCharacter(id: string, change: { name?: string; poses?: { id: string; name?: string; align?: PoseEntry['align'] }[] }) {

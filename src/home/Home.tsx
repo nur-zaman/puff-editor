@@ -1,6 +1,6 @@
 // Workspace home (spec §1): Episodes, the Character Library, create buttons, Empty trash, the
 // Workspace path and the render queue strip. Opening the app reopens nothing.
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, navigate } from '../app/router';
 import { routePath } from '../app/routes';
 import { api, type CharacterSummary, type EpisodeSummary, type WorkspaceContext } from './api';
@@ -60,6 +60,29 @@ function CreateForm({ label, placeholder, onCreate }: { label: string; placehold
   );
 }
 
+/** Import a Character's .zip, made with Export on its page (ADR 0009). */
+function ImportCharacter({ onImported }: { onImported(): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true); setNotice(null); setError(null);
+    try { const { name } = await api.importCharacter(file); setNotice(`Imported ${name}.`); onImported(); }
+    catch (e) { setError(message(e)); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Importing…' : 'Import Character…'}</button>
+      <input ref={input} type="file" accept=".zip,application/zip" hidden aria-label="Character .zip"
+        onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; void pick(file); }} />
+      {notice && <p role="status" className="muted panel-note">{notice}</p>}
+      {error && <p role="alert" className="form-error">{error}</p>}
+    </>
+  );
+}
+
 function EpisodeItem({ episode, nested = false }: { episode: EpisodeSummary; nested?: boolean }) {
   return (
     <li className={nested ? 'episode nested' : 'episode'}>
@@ -77,7 +100,7 @@ function EpisodeItem({ episode, nested = false }: { episode: EpisodeSummary; nes
 export function Home() {
   const [context] = useLoad<WorkspaceContext>(api.context);
   const [episodes, reloadEpisodes] = useLoad<EpisodeSummary[]>(api.episodes);
-  const [characters] = useLoad<CharacterSummary[]>(api.characters);
+  const [characters, reloadCharacters] = useLoad<CharacterSummary[]>(api.characters);
   const [trash, setTrash] = useState<string | null>(null);
   useEffect(() => { document.title = 'Puff Editor'; }, []);
 
@@ -140,7 +163,10 @@ export function Home() {
         <section className="home-panel" aria-labelledby="library-heading">
           <div className="panel-head">
             <h2 id="library-heading">Library</h2>
-            <CreateForm label="New Character" placeholder="Character name" onCreate={newCharacter} />
+            <div className="panel-actions">
+              <CreateForm label="New Character" placeholder="Character name" onCreate={newCharacter} />
+              <ImportCharacter onImported={reloadCharacters} />
+            </div>
           </div>
           {characters.state === 'loading' && <p className="muted">Loading…</p>}
           {characters.state === 'error' && <p role="alert" className="form-error">{characters.message}</p>}

@@ -11,6 +11,9 @@
 @media (max-width: 900px) { .home-columns { grid-template-columns: 1fr; } }
 .home-panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; min-height: 36px; flex-wrap: wrap; }
+.panel-actions { display: contents; }
+.panel-head h2 { margin-right: auto; }
+.home .panel-note { margin: 4px 0 0; flex-basis: 100%; text-align: right; }
 .create-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .create-form input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 200px; }
 .home .form-error { color: #b42318; margin: 4px 0 0; flex-basis: 100%; }

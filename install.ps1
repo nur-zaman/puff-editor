@@ -3,7 +3,7 @@
   Installs Puff Editor on this Windows PC: prerequisites, the app, Rhubarb Lip Sync and a Workspace.
 
 .DESCRIPTION
-  Safe to run again: it updates an existing install instead of starting over.
+  Run it again to update: it finds the existing install, keeps its Workspace and says which version it went from and to.
   1. Checks for Git, Node.js 22.17+ and ffmpeg/ffprobe, and installs any that are missing with winget.
      uv (Python) is installed too with -WithRigTools; only Pose rigging needs it.
   2. Clones the app into -InstallDir, or pulls the latest -Branch if it is already there.
@@ -25,7 +25,7 @@
 param(
   # Where the app is installed.
   [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'PuffEditor'),
-  # The Workspace (Library and Episodes). Defaults to "workspace" inside the install folder.
+  # The Workspace (Library and Episodes). Defaults to the one chosen last time, else "workspace" inside the install folder.
   [string]$Workspace = '',
   [string]$RepoUrl = 'https://github.com/nur-zaman/puff-editor.git',
   [string]$Branch = 'main',
@@ -72,12 +72,52 @@ function Get-NodeVersion {
   try { return [version]((& node --version).TrimStart('v')) } catch { return $null }
 }
 
+function Get-AppVersion {
+  try { return (Get-Content (Join-Path $InstallDir 'package.json') -Raw | ConvertFrom-Json).version } catch { return '?' }
+}
+
+# The Workspace of the existing install: workspace.txt, or for installs made before that file, the shortcut's argument.
+function Get-SavedWorkspace {
+  $file = Join-Path $InstallDir 'workspace.txt'
+  if (Test-Path $file) { return ([IO.File]::ReadAllText($file)).Trim() }
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+    $path = Join-Path $folder 'Puff Editor.lnk'
+    if (-not (Test-Path $path)) { continue }
+    $link = $shell.CreateShortcut($path)
+    if ($link.TargetPath -eq (Join-Path $InstallDir 'start.bat')) { return $link.Arguments.Trim().Trim('"') }
+  }
+  return ''
+}
+
+# Programs running from the install folder: npm ci can't replace files they hold open.
+function Test-AppRunning {
+  $prefix = $InstallDir.TrimEnd('\') + '\'
+  [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='esbuild.exe'" | Where-Object {
+    "$($_.ExecutablePath) $($_.CommandLine)".IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+}
+
 function Invoke-Checked([string]$what, [scriptblock]$block) {
   & $block
   if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)." }
 }
 
 if ($env:OS -ne 'Windows_NT') { throw 'Puff Editor runs on Windows (it bundles the Windows build of Rhubarb).' }
+
+$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+$updating = Test-Path (Join-Path $InstallDir '.git')
+if (-not $updating -and -not $PSBoundParameters.ContainsKey('InstallDir')) {
+  # PuffEditor-Setup-<version>.exe (packaging/puff-editor.iss) makes its own kind of install; don't add a second one beside it
+  $packaged = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B5B0E-3C0B-4B7D-9C55-9B1B6A1E7F42}_is1' -ErrorAction SilentlyContinue
+  if ($packaged) {
+    throw "Puff Editor $($packaged.DisplayVersion) was installed here with PuffEditor-Setup. Update it by running a newer PuffEditor-Setup-<version>.exe. To add a separate copy from source, pass -InstallDir."
+  }
+}
+if ($updating) {
+  if (Test-AppRunning) { throw 'Puff Editor is running. Close its window, then run this script again.' }
+  $oldVersion = Get-AppVersion
+  if (-not $Workspace) { $Workspace = Get-SavedWorkspace }
+}
 
 # --- 1. Prerequisites -------------------------------------------------------------------------
 Write-Step 'Checking prerequisites'
@@ -115,16 +155,18 @@ if ($WithRigTools) {
 }
 
 # --- 2. The app -------------------------------------------------------------------------------
-Write-Step "Getting Puff Editor into $InstallDir"
-if (Test-Path (Join-Path $InstallDir '.git')) {
+Write-Step "$(if ($updating) { 'Updating' } else { 'Getting' }) Puff Editor in $InstallDir"
+if ($updating) {
   Push-Location $InstallDir
   try {
     $dirty = & git status --porcelain --untracked-files=no
     if ($dirty) { throw "$InstallDir has local changes to tracked files; commit or discard them, then run this script again." }
+    $oldCommit = & git rev-parse HEAD
     Invoke-Checked 'git fetch' { git fetch --quiet origin $Branch }
     Invoke-Checked 'git checkout' { git checkout --quiet $Branch }
     Invoke-Checked 'git pull' { git pull --quiet --ff-only origin $Branch }
-    Write-Ok "Updated to $((& git log -1 --format='%h %s'))"
+    if ((& git rev-parse HEAD) -eq $oldCommit) { Write-Ok "Already the latest: $(Get-AppVersion) ($((& git log -1 --format='%h %s')))" }
+    else { Write-Ok "Updated $oldVersion to $(Get-AppVersion) ($((& git log -1 --format='%h %s')))" }
   } finally { Pop-Location }
 } else {
   if ((Test-Path $InstallDir) -and (Get-ChildItem $InstallDir -Force | Select-Object -First 1)) {
@@ -149,6 +191,8 @@ try {
   $Workspace = [IO.Path]::GetFullPath($Workspace)
   Write-Step "Setting up the Workspace at $Workspace"
   Invoke-Checked 'Workspace setup' { node tools/setup-workspace.mjs $Workspace }
+  # remembered for the next update
+  [IO.File]::WriteAllText((Join-Path $InstallDir 'workspace.txt'), $Workspace)
 } finally { Pop-Location }
 
 # --- 4. Shortcuts -----------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isolatedPort, isolatedWorkspace } from '../playwright.config';
 import { createEpisode } from '../src/episode/create';
@@ -110,4 +110,24 @@ test('a taken id that the list does not show moves on to the next suffix', async
   await page.getByRole('textbox', { name: 'New Episode name' }).fill('Broken');
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page).toHaveURL(base + '/episode/broken-2');
+});
+
+test('a Character exports as a .zip and imports as a copy; a bad file says why', async ({ page }) => {
+  json(path.join(W, 'library/characters/traveller/character.json'), { name: 'Traveller', poses: [{ id: 'front', name: 'Front', align: { anchor: [5, 6], scale: 1 } }] });
+  cpSync('samples/miko-qipao/source.png', path.join(W, 'library/characters/traveller/poses/front/source.png'));
+  await page.goto(base + '/library/traveller');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Export', exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe('traveller.zip');
+  const zip = await download.path();
+  await page.screenshot({ path: 'work/e2e-character-export.png' });
+  await page.goto(base + '/');
+  const pick = page.getByLabel('Character .zip');
+  await pick.setInputFiles({ name: 'traveller.zip', mimeType: 'application/zip', buffer: readFileSync(zip) });
+  await expect(page.getByText('Imported Traveller (2).')).toBeVisible();
+  const card = page.locator('.character-card').filter({ hasText: 'Traveller (2)' });
+  await expect(card).toContainText('1 Pose');
+  await expect.poll(() => card.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await page.screenshot({ path: 'work/e2e-character-import.png' });
+  await pick.setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('hello') });
+  await expect(page.getByRole('alert')).toContainText('not a .zip file');
 });
