@@ -100,6 +100,8 @@ export function CharacterPage({ characterId }: { characterId: string }) {
         </div>
         <div className="home-actions">
           {notice && <span role="status" className="muted">{notice}</span>}
+          <a className="button-link" href={`/api/library/${encodeURIComponent(character.id)}/export`} download={`${character.id}.zip`}
+            title="Save this Character as a .zip, to import into Puff Editor on another device">Export</a>
           <NewPoseForm character={character} onCreated={id => { void load(); setNotice(`Created the Pose ${id}. Ask the agent to rig it.`); }} />
         </div>
       </header>

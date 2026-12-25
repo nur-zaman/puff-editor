@@ -20,6 +20,7 @@ import { LockTable } from './locks';
 import { StoreError, WorkspaceStore, SLUG, assertSlug } from './store';
 import { makeShort } from './short';
 import { LayoutPresets } from './layouts';
+import { MAX_ZIP_BYTES, unzipCharacter, zipCharacter } from './character-zip';
 
 /** The largest file an import takes (a long recording or video is well under it). */
 export const MAX_IMPORT_BYTES = 4 * 2 ** 30;
@@ -107,11 +108,11 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
     return value as Record<string, unknown>;
   }
 
-  /** A PNG upload's bytes (Content-Type image/png). */
-  async function rawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-    if (req.headers['content-type']?.split(';')[0] !== 'image/png') throw new StoreError(400, 'Send the Pose image as image/png.');
+  /** An upload's bytes, of one Content-Type. */
+  async function rawBody(req: IncomingMessage, limit: number, type: string, what: string): Promise<Buffer> {
+    if (req.headers['content-type']?.split(';')[0] !== type) throw new StoreError(400, `Send the ${what} as ${type}.`);
     const chunks: Buffer[] = []; let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > limit) throw new StoreError(413, 'The image is too large.'); chunks.push(chunk); }
+    for await (const chunk of req) { size += chunk.length; if (size > limit) throw new StoreError(413, `The ${what} is too large.`); chunks.push(chunk); }
     return Buffer.concat(chunks);
   }
 
@@ -211,6 +212,15 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         const b = await body(req); assertSlug(String(b.id ?? ''), 'Character');
         await store.createCharacter(String(b.id), String(b.name ?? '')); json(201, { id: b.id }); return true;
       }
+      // one Character as a .zip, to move it to another Workspace (ADR 0009)
+      if ((p = route('POST', 'library/import'))) {
+        json(201, await store.importCharacter(unzipCharacter(await rawBody(req, MAX_ZIP_BYTES, 'application/zip', 'Character')))); return true;
+      }
+      if ((p = route('GET', 'library/:/export'))) {
+        const zip = await zipCharacter(p[0], store.characterDir(p[0]), await store.readCharacter(p[0]));
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': zip.length, 'Content-Disposition': `attachment; filename="${p[0]}.zip"`, 'Cache-Control': 'no-store' });
+        res.end(m === 'HEAD' ? undefined : zip); return true;
+      }
       if ((p = route('GET', 'library/:'))) {
         const character = await store.readCharacter(p[0]);
         const poseStatus: Record<string, unknown> = {};
@@ -222,7 +232,7 @@ export function createWorkspaceServer(root: string, options: WorkspaceServerOpti
         // the body is the Pose's PNG; ?id= is its slug and ?name= its display name
         const id = url.searchParams.get('id') ?? '';
         assertSlug(id, 'Pose');
-        await store.createPose(p[0], id, url.searchParams.get('name') ?? '', await rawBody(req, 64 * 1024 * 1024));
+        await store.createPose(p[0], id, url.searchParams.get('name') ?? '', await rawBody(req, 64 * 1024 * 1024, 'image/png', 'Pose image'));
         json(201, { id }); return true;
       }
       if ((p = route('PATCH', 'library/:'))) { json(200, await store.updateCharacter(p[0], await body(req) as Parameters<WorkspaceStore['updateCharacter']>[1])); return true; }
